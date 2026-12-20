@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Jarvis"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png?v=3">
+<title>Jarvis</title>
+<link rel="icon" href="/icon.svg">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Michroma&family=Saira:wdth,wght@100..112.5,400..600&display=swap">
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/looks.css">
+<script type="module" src="/look.js" blocking="render"></script></head>
+<body>
+<main id="root">
+  <h1 class="sr">Your updates</h1>
+  <canvas id="dots" aria-hidden="true"></canvas><canvas id="ink" aria-hidden="true"></canvas>
+  <div id="mid"><time id="clock"></time><div id="main" role="status"><b></b><span></span></div><p id="hear" role="status"></p></div>
+  <button id="core" aria-label="Jarvis. Press Enter to type, or hold Space to talk."></button>
+  <p id="tip" hidden>Drag to look around. Click the center to chat, or double-click to talk.</p>
+  <p id="end">Say “that’s all” to finish, or tap the globe</p>
+  <ul id="labels"></ul>
+  <button id="look" aria-haspopup="dialog">Look</button>
+  <section id="card" role="dialog" aria-labelledby="cardTitle" tabindex="-1" hidden></section>
+  <section id="chat" role="dialog" aria-label="Jarvis" hidden>
+    <button class="x" aria-label="Close">&times;</button>
+    <ol id="log" aria-live="polite"></ol>
+    <div id="starters"><p></p><button>What is due this week?</button><button>Add study time tomorrow at 4pm</button><button>Do I have any tests coming up?</button><button>What did we talk about last time?</button></div>
+    <form autocomplete="off"><input id="say" aria-label="Ask Jarvis" placeholder="Ask Jarvis" maxlength="400"><button type="button" id="mic" aria-label="Hold to talk" title="Hold to talk"><i></i></button></form>
+  </section>
+  <section id="pair" role="dialog" aria-label="Sign in" hidden><h2>Jarvis</h2><p></p><form><input type="text" name="username" value="vesper" autocomplete="username" hidden><input id="pass" type="password" name="password" maxlength="200" autocomplete="current-password" aria-label="Password" placeholder="Password"><p class="err" role="alert"></p><button class="solid">Sign in</button></form></section>
+  <i id="safe" aria-hidden="true"></i>
+</main>
+<div id="toast" role="status"></div>
+<script type="module" src="/app.js"></script>
+</body></html>

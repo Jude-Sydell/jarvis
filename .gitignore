@@ -1,0 +1,8 @@
+node_modules/
+data/
+*.app/
+mac/mouth/mouth
+mac/jarvis-chat
+mac/photos/jarvis-alike
+.DS_Store
+*.part

@@ -1,0 +1,10 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { execFileSync } from 'node:child_process';
+import { Mouth, shape } from './mouth.mjs';
+const tone = (sec, rate = 24000) => { const n = sec * rate, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); return b; }; // silence
+const vol = () => execFileSync('osascript', ['-e', 'output volume of (get volume settings)']).toString().trim();
+const mk = () => new Mouth(import.meta.dirname, { speaker: { say: async () => tone(1) }, settings: () => ({ floor: .5 }), log: () => {} });
+test('measures a line', () => { const s = shape(tone(1)); assert.equal(Math.round(s.seconds), 1); assert.equal(s.env.length, 30); });
+test('plays to the end and puts the volume back', async () => { const m = mk(), was = vol(), l = await m.make('x'), t = Date.now(), r = await m.play(l.id); assert.equal(r.ok, true); assert.ok(Date.now() - t > 900); assert.equal(vol(), was); });
+test('stops at once and puts the volume back', async () => { const m = mk(), was = vol(), l = await m.make('x'), t = Date.now(), p = m.play(l.id); setTimeout(() => m.hush(), 400); const r = await p; assert.equal(r.ok, false); assert.ok(Date.now() - t < 900); assert.equal(vol(), was); });
+test('a missing player fails loudly, so the backup voice is used', async () => { const m = mk(); m.bin = '/nowhere'; const l = await m.make('x'); await assert.rejects(m.play(l.id)); });
+test('a slow or broken voice is covered by the built-in one', async () => { for (const say of [() => new Promise(() => {}), async () => { throw new Error('x'); }]) { const m = new Mouth(import.meta.dirname, { speaker: { say }, settings: () => ({}), patience: 200, log: () => {} }), t = Date.now(), l = await m.make('Good morning, sir. How are you?'); assert.ok(l.seconds > .8 && Math.max(...l.env) > .1, 'it has sound in it'); assert.ok(Date.now() - t < 4000); } });

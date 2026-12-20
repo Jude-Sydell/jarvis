@@ -1,0 +1,17 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { EventEmitter } from 'node:events'; import { TabTalk } from './tabtalk.mjs';
+const tick = (n = 5) => new Promise(r => setTimeout(r, n));
+function rig(over = {}) {
+  const sent = [], tab = new EventEmitter(); tab.send = (cmd, f = {}) => sent.push({ cmd, ...f }); tab.ask = async (cmd, f = {}) => { sent.push({ cmd, ...f }); return {}; }; const helper = new EventEmitter(); helper.asked = []; helper.ask = async c => { helper.asked.push(c); };
+  const said = [], mouth = { make: async t => ({ id: t, env: [0, 1] }), play: async id => { said.push(id); return { ok: true }; }, hush: () => said.push('HUSH') };
+  const t = new TabTalk({ tab, helper, mouth, ask: async x => ({ say: `You said ${x}.` }), hands: { run: async () => ({ said: 'Done, sir.' }) }, busy: () => false, log: () => {}, ...over });
+  return { t, tab, helper, sent, said, speak: async x => { await tick(); helper.emit('final', { text: x }); await tick(20); } };
+}
+test('listens, answers, then closes when nothing more is said', async () => { const r = rig(); r.tab.emit('open', { app: 'Safari' }); await r.speak('hello'); assert.ok(r.said.includes('You said hello.')); await r.speak(''); assert.equal(r.t.on, false); assert.equal(r.sent.at(-1).cmd, 'hide'); });
+test('screen work runs and long results stay up', async () => { const r = rig({ ask: async () => ({ hands: 'do it' }), hands: { run: async q => ({ said: `Finished ${q}.`, note: '1. x = 4' }) } }); r.tab.emit('open', {}); await r.speak('do this homework'); const n = r.sent.filter(x => x.state === 'note').at(-1); assert.match(n.text, /x = 4/); assert.equal(r.t.on, true); });
+test('stop ends the task, the voice and any question at once, and nothing follows', async () => {
+  let sig, ok; const r = rig({ ask: async () => ({ hands: 'x' }) }); r.t.hands = { run: (q, o) => { sig = o.signal; return r.t.confirm('Press “Send”?').then(v => { ok = v; return { said: 'Sent.' }; }); } };
+  r.tab.emit('open', {}); await r.speak('send it'); assert.equal(r.sent.at(-1).state, 'ask'); r.tab.emit('stop'); await tick(20); assert.equal(sig.aborted, true); assert.equal(ok, false); assert.ok(!r.said.includes('Sent.')); assert.equal(r.t.on, false); });
+test('overheard words never answer a question', async () => { const r = rig(); let v = 'none'; r.t.confirm('Delete it?').then(x => (v = x)); r.helper.emit('heard', { text: 'yes' }); r.helper.emit('final', { text: 'yes' }); await tick(); assert.equal(v, 'none'); r.tab.emit('answer', { value: 'yes' }); await tick(); assert.equal(v, true); });
+test('pressing the shortcut again closes and turns the microphone off', async () => { const r = rig(); r.tab.emit('open', {}); await tick(); r.tab.emit('open', {}); await tick(); assert.equal(r.helper.asked.at(-1), 'hush'); assert.equal(r.t.on, false); });
+test('a microphone problem is shown, not swallowed', async () => { const r = rig(); r.helper.ask = async () => { throw new Error('I need the microphone.'); }; r.tab.emit('open', {}); await tick(); assert.match(r.sent.at(-1).text, /microphone/); });
+test('a missing permission brings up the Mac prompt', async () => { const r = rig({ ask: async () => ({ hands: 'x' }), hands: { run: async () => ({ said: 'I need Accessibility turned on for Jarvis before I can do that, sir.' }) } }); r.tab.emit('open', {}); await r.speak('do this'); assert.ok(r.sent.some(x => x.cmd === 'perms' && x.ask === 'access')); r.tab.emit('close'); });
