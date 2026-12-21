@@ -7,7 +7,7 @@ import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { SCHOOL } from './school.mjs';
-export const BASE = new URL(process.env.SCHOOLOGY_URL || SCHOOL.schoology || 'https://app.schoology.com').origin;
+export let BASE; export const aim = () => { BASE = new URL(process.env.SCHOOLOGY_URL || SCHOOL.schoology || 'https://app.schoology.com').origin; }; aim(); // again when the address is given on the welcome page
 const DAY = 864e5, wait = ms => new Promise(r => setTimeout(r, ms));
 const CHROME = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'].find(p => p && existsSync(p));
 

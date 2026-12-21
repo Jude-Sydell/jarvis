@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { Turbo, trim, tighten, wavOut } from './turbo.mjs';
 
-const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data', 'voice'), clip = v => path.join(dir, 'clips', `${v}.wav`);
+const dir = path.join(process.env.JARVIS_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data'), 'voice'), clip = v => path.join(dir, 'clips', `${v}.wav`);
 const kokoro = async () => { const [{ env }, { KokoroTTS }] = await Promise.all([import('@huggingface/transformers'), import('kokoro-js')]); env.cacheDir = dir; const t = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'q8', device: 'cpu' }); return async text => (await t.generate(text, { voice: 'bm_george' })).audio; };
 const turbo = Turbo.load(path.join(dir, 'turbo')).catch(e => { console.error('Voice engine:', e.message); return null; }); let spare = null;
 async function make(text, voice) {

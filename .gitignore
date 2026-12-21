@@ -6,3 +6,5 @@ mac/jarvis-chat
 mac/photos/jarvis-alike
 .DS_Store
 *.part
+dist/
+jarvis-mac-arm64.tar.gz

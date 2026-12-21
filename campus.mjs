@@ -5,9 +5,12 @@ import path from 'node:path';
 import { launch } from './schoology.mjs';
 
 import { SCHOOL } from './school.mjs';
-const SITE = new URL(process.env.CAMPUS_URL || SCHOOL.campus || 'https://campus.example.org').origin, DISTRICT = process.env.CAMPUS_DISTRICT || SCHOOL.district || '';
-const LOGIN = `${SITE}/campus/portal/students/${DISTRICT}.jsp`, GRADES = `${SITE}/campus/resources/portal/grades`;
-export const HOME = `${SITE}/campus/nav-wrapper/student/portal/student/grades?appName=${DISTRICT}`;
+let SITE, LOGIN, GRADES; export let HOME;
+export function aim() { // again when the address is given on the welcome page
+  const district = process.env.CAMPUS_DISTRICT || SCHOOL.district || ''; SITE = new URL(process.env.CAMPUS_URL || SCHOOL.campus || 'https://campus.example.org').origin;
+  LOGIN = `${SITE}/campus/portal/students/${district}.jsp`; GRADES = `${SITE}/campus/resources/portal/grades`; HOME = `${SITE}/campus/nav-wrapper/student/portal/student/grades?appName=${district}`;
+}
+aim();
 const DAY = 864e5, OUT = 'Infinite Campus signed you out. Sign in again.', wait = ms => new Promise(r => setTimeout(r, ms));
 const num = v => (v === '' || v == null || !Number.isFinite(+v) ? null : +v), text = v => String(v ?? '').replace(/\s+/g, ' ').trim();
 

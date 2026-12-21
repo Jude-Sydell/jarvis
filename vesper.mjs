@@ -57,7 +57,7 @@ Examples of how you sound:
 const RECALL = `You are Jarvis, a student's assistant and friend. Below is what was really said in earlier chats between you and them. They are bringing it up again. Answer in one to three short, casual sentences using what is written there, and say the actual details. "User" is the person you are talking to now: say "you" for them and "I" for yourself. Call them "sir" once. Never add details that are not written there. If it is not there, say you don't remember that part. No lists, no emoji.`;
 const ago = t => { const n = -gap(t); return n === 0 ? 'Earlier today' : n === 1 ? 'Yesterday' : n < 7 ? `On ${new Date(t).toLocaleDateString('en-US', { weekday: 'long' })}` : `On ${new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`; };
 const WORK = /\b(finished|done with|turned in|handed in|submitted|completed|add|remind|schedule|remove|delete|cancel|move|reschedule|snooze|due|deadlines?|calendar|events?|appointments?|meetings?|e-?mails?|inbox|coming up|stocks?|shares|price)\b/i;
-const LOOK = /\b(due|homework|assignments?|tests?|quiz(zes)?|exams?|deadlines?|calendar|schedule|events?|appointments?|coming up|going on|happening|e-?mails?|inbox)\b/i, DOING = /\b(add|put|remove|delete|cancel|move|reschedule|snooze|mark|remind|finished|submitted|turned in|study for|best way|stocks?|price)\b/i;
+const LOOK = /\b(due|homework|assignments?|tests?|quiz(zes)?|exams?|deadlines?|calendar|schedule|events?|appointments?|coming up|going on|happening|e-?mails?|inbox|reminders?)\b/i, DOING = /\b(add|put|remove|delete|cancel|move|reschedule|snooze|mark|remind|finished|submitted|turned in|study for|best way|stocks?|price)\b/i;
 const CHATTY = /^(?:(?:hey|yo|so|man|ugh|well|honestly|jarvis|ok|okay|haha|lol),? )*(?:i(?:['’]?m| am| feel| felt| hate| love| like| can['’]?t (?:believe|sleep|focus)| had| just| think| don['’]?t (?:feel|like|know))\b|my (?:day|night|week|weekend|morning) (?:was|is|has)|(?:it|that)(?:['’]s| is| was) (?:so|such|been|a |pretty|really|funny|crazy)|today (?:was|is|has) |tell me (?:a|another|something)|what(?:['’]s| is) your|what do you think|do you (?:like|think|ever|want)|how (?:was|is) your|(?:what(?:['’]s| is| are) the best|how (?:do|should|can|would) i|any (?:tips|advice)|give me (?:some )?(?:tips|advice|a tip)))/i;
 
 export class Jarvis {
@@ -138,7 +138,8 @@ export class Jarvis {
     if (!WORK.test(text) && !match(text, await this.app.items()).hits.length) { const f = this.app.past.find(text, this.page, 1)[0]; if (f && f.part >= .5 && f.score > 1) return this.chat(text); }
     this.chatting = false;
     // Plain questions about what is on are answered straight from the list, which is quicker and never goes wrong.
-    if (/^(so |hey |ok |okay |and )?(what|whats|do i have|have i got|is there|are there|anything|any|show me|list|tell me what)\b/.test(bare) && LOOK.test(text) && !DOING.test(text)) { this.talk.push({ who: 'User', text }); return this.note(await this.list(text)); }
+    if (/^(so |hey |ok |okay |and )?(what|whats|do i have|have i got|is there|are there|anything|any|show me|show (all )?my reminders|list|tell me what)\b/.test(bare) && LOOK.test(text) && !DOING.test(text)) { this.talk.push({ who: 'User', text }); return this.note(await this.list(text)); }
+    { const wait = this.app.missing?.(); if (wait) { this.talk.push({ who: 'User', text }); return this.note({ say: wait }); } } // his brain is still downloading
     const items = (await this.app.items()).filter(i => i.at == null || i.kind === 'mail' || i.at > Date.now() - 14 * DAY).sort((a, b) => (a.at ?? 9e15) - (b.at ?? 9e15)).slice(0, 40);
     const kind = i => ({ school: i.test ? 'test' : 'assignment', event: 'event', mail: `email from ${short(i.from || '', 30)}`, note: 'note' })[i.kind];
     const list = items.map((i, n) => `${n + 1}. ${kind(i)}: ${short(i.title)}${i.kind === 'mail' || i.at == null ? '' : `, ${when(i)}`}`).join('\n');
@@ -327,6 +328,7 @@ export class Jarvis {
   }
 
   async chat(text) {
+    { const wait = this.app.missing?.(); if (wait) { this.talk.push({ who: 'User', text }); return this.note({ say: wait }); } }
     // Something from an old chat may come up without being announced. It has to be a close match to count.
     if (!this.notes) { const f = this.app.past.find(text, this.page, 1)[0]; if (f && f.part >= .5 && f.score > 1) this.notes = this.written([f]); }
     const past = this.talk.map(t => ({ who: t.who, text: short(t.text, 240) })), bad = s => !s || /\d\s?(am|pm)\b|\d:\d\d|\b(due|your (calendar|schedule))\b/i.test(s) || this.talk.some(t => t.text === s); this.talk.push({ who: 'User', text }); this.chatting = true;
@@ -351,7 +353,13 @@ export class Jarvis {
 
   /* Read out from the real list, so dates are never made up. */
   async list(text) {
-    const all = await this.app.items(), p = parse(text.replace(/[?!.\s]+$/, '')), only = /\be-?mails?\b/i.test(text) ? 'mail' : /\b(due|homework|assignments?|school|tests?|quiz(zes)?|exams?|deadlines?)\b/i.test(text) ? 'school' : /\b(e?-?mails?|inbox|messages?)\b/i.test(text) ? 'mail' : /\b(events?|calendar|schedule|appointments?|meetings?)\b/i.test(text) ? 'event' : '', tests = /\b(tests?|quiz(zes)?|exams?)\b/i.test(text) && !/\b(due|homework|assignments?)\b/i.test(text);
+    const all = await this.app.items();
+    if (/\breminders?\b/i.test(text) && !/\b(today|tonight|tomorrow|week|weekend|\w+day|e-?mails?|homework|calendar|tests?)\b/i.test(text)) { // what you asked him to remember, with or without a time
+      const l = all.filter(i => i.own && (i.at == null || i.at > Date.now() - H)).sort((a, b) => (a.at ?? 9e15) - (b.at ?? 9e15)), n = l.length; if (!n) return { say: any('No reminders right now, sir.', 'You haven’t given me any reminders, sir.') };
+      const top = l.slice(0, 8), word = i => `${short(i.title, 60)}${i.at == null ? '' : `, ${when(i)}`}`, head = n === 1 ? 'Just one reminder' : `You’ve got ${COUNT[n]?.toLowerCase() || n} reminders`; this.keep(top);
+      return { say: `${head}, sir:`, lines: top.map(word), more: n - top.length, rows: top.map(i => [short(i.title, 60), i.at == null ? 'No time set' : when(i).replace(/^./, c => c.toUpperCase())]), speech: [`${head}, sir.`, ...top.map(i => `${word(i).replace(/…$/, '')}.`)] };
+    }
+    const p = parse(text.replace(/[?!.\s]+$/, '')), only = /\be-?mails?\b/i.test(text) ? 'mail' : /\b(due|homework|assignments?|school|tests?|quiz(zes)?|exams?|deadlines?)\b/i.test(text) ? 'school' : /\b(e?-?mails?|inbox|messages?)\b/i.test(text) ? 'mail' : /\b(events?|calendar|schedule|appointments?|meetings?)\b/i.test(text) ? 'event' : '', tests = /\b(tests?|quiz(zes)?|exams?)\b/i.test(text) && !/\b(due|homework|assignments?)\b/i.test(text);
     if (only === 'mail') { const m = all.filter(i => i.kind === 'mail').slice(0, 5); if (!m.length) return { say: this.app.sees().mail ? any('Nothing important in your inbox, sir.', 'Inbox is quiet, sir. Nothing that needs you.') : 'I can’t see your email yet, sir. Hook it up under Connect sources on your Mac and I’m on it.' };
       this.keep(m); const head = m.length === 1 ? 'One email stands out' : `${COUNT[m.length]} emails stand out`; return { say: `${head}:`, lines: m.map(i => `${short(i.title, 60)}, from ${i.from}`), rows: m.map(i => [short(i.title, 60), i.from]), speech: [`${head}, sir.`, ...m.map((i, n) => `${n ? (n === m.length - 1 ? 'And ' : '') : ''}${i.from} sent you ${/^re:/i.test(i.title) ? 'a reply' : 'one'}, ${short(i.title, 60)}.`)] }; }
     const ends = /\bweekend\b/i.test(text), one = p.at != null && /\b(today|tonight|tomorrow|tmrw|\w+day)\b/i.test(text), now = Date.now(), weeks = /next week/i.test(text) ? 14 : 7;

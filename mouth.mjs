@@ -13,11 +13,11 @@ export function shape(wav, fps = 30) {
   return { env, seconds: n / rate };
 }
 export class Mouth {
-  constructor(root, { speaker, settings, spare, patience = 5500, log = console.error }) { Object.assign(this, { bin: path.join(root, 'mac/mouth/mouth'), dir: path.join(root, 'data'), speaker, settings, patience, log, slow: 0, spare: spare || (t => this.builtIn(t)) }); this.made = new Map(); this.now = null; this.run = 0; }
+  constructor(root, { speaker, settings, spare, patience = 5500, log = console.error }) { Object.assign(this, { bin: path.join(root, 'mac/mouth/mouth'), dir: process.env.JARVIS_DATA || path.join(root, 'data'), speaker, settings, patience, log, slow: 0, spare: spare || (t => this.builtIn(t)) }); this.made = new Map(); this.now = null; this.run = 0; }
   async make(text) {
     const { rate, fit = t => t } = this.settings(); text = fit(String(text)).slice(0, 600); const own = this.speaker.say(text); own.catch(() => {}); let t;
     // Never a long silence: if his own voice is not ready in time, the Mac's British one says this line, and the next few while his catches up.
-    const wav = pace(await Promise.race([own, new Promise((_, no) => { t = setTimeout(() => no(new Error('slow')), Date.now() < this.slow ? 1200 : this.speaker.loaded ? this.patience * 1.5 : this.patience); })]).catch(e => { this.slow = Date.now() + 15000; this.log(`mouth: backup voice (${e.message})`); return this.spare(text); }).finally(() => clearTimeout(t)), rate), id = randomUUID(), s = shape(wav); this.made.set(id, { wav, s }); while (this.made.size > 40) this.made.delete(this.made.keys().next().value);
+    const wav = pace(await Promise.race([own, new Promise((_, no) => { t = setTimeout(() => no(new Error('slow')), Date.now() < this.slow ? 1200 : this.speaker.loaded ? this.patience * 1.5 : this.patience); })]).catch(e => { if (!e.waiting) { this.slow = Date.now() + 15000; this.log(`mouth: backup voice (${e.message})`); } return this.spare(text); }).finally(() => clearTimeout(t)), rate), id = randomUUID(), s = shape(wav); this.made.set(id, { wav, s }); while (this.made.size > 40) this.made.delete(this.made.keys().next().value);
     return { id, ...s };
   }
   /* Resolves once the line has been heard to the end. Tries again if the output changed halfway, for example when headphones are pulled out. */

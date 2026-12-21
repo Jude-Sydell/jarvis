@@ -4,6 +4,7 @@
    Nothing on your screen leaves the Mac except search words and the pages he looks up. Screenshots are never saved or logged. */
 import { randomUUID } from 'node:crypto';
 import * as realWeb from './web.mjs';
+import { OLLAMA } from './local.mjs';
 
 const STEPS = 12, LIMIT = 6 * 60e3, MODEL = 'qwen3.5:9b', TEXT = 6000;
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -105,7 +106,7 @@ const SYSTEM = `You are Jarvis, working this Mac for your user. Do what the user
 
 /* One turn of the local model, on the same settings as the rest of Jarvis so it stays loaded. */
 async function ollama({ model, messages, tools, think = false, format, predict = 500, signal }) {
-  const r = await fetch('http://127.0.0.1:11434/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, signal, body: JSON.stringify({ model, messages, ...(tools ? { tools } : {}), ...(format ? { format } : {}), think, stream: false, keep_alive: '4h', options: { num_ctx: 16384, temperature: 0.2, num_predict: predict } }) });
+  const r = await fetch(`${OLLAMA}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, signal, body: JSON.stringify({ model, messages, ...(tools ? { tools } : {}), ...(format ? { format } : {}), think, stream: false, keep_alive: '4h', options: { num_ctx: 16384, temperature: 0.2, num_predict: predict } }) });
   if (!r.ok) throw new Error(`local model: ${r.status}`); const j = await r.json(); return { ...j.message, cut: j.done_reason === 'length' };
 }
 
@@ -129,12 +130,13 @@ export function named(q) {
 
 export class Hands {
   /* tab: the eyes and hands. model: () => local model name. confirm: (question, { yes, no }) => true or false from the user.
-     queue: fn => runs it when the model is free. log: step names only. web, chat and settle (ms to let a page catch up) are for tests. */
-  constructor({ tab, model = () => MODEL, web = realWeb, confirm, queue = fn => fn(), log = () => {}, chat = ollama, settle = 700 }) { Object.assign(this, { tab, model, web, confirm, queue, log, chat, settle }); this.busy = false; }
+     queue: fn => runs it when the model is free. missing: () => what to say while the model is still downloading, or ''. log: step names only. web, chat and settle (ms to let a page catch up) are for tests. */
+  constructor({ tab, model = () => MODEL, web = realWeb, confirm, queue = fn => fn(), missing = () => '', log = () => {}, chat = ollama, settle = 700 }) { Object.assign(this, { tab, model, web, confirm, queue, missing, log, chat, settle }); this.busy = false; }
 
   /* Does one request. Always resolves to { said, note?, links? }, also when it fails or is stopped. */
   async run(request, { signal, history = [], look = false } = {}) { // look: only read the screen and answer, never press or type
     if (this.busy) return end("I'm still on the last thing, sir. Say stop if you want me to drop it.");
+    const wait = this.missing(); if (wait) return end(wait);
     this.busy = true; const late = AbortSignal.timeout(LIMIT);
     try { const r = await new Task(this, String(request).slice(0, 600), AbortSignal.any([late, ...(signal ? [signal] : [])]), history, look).run(); return { ...r, said: sir(r.said) }; }
     catch (e) {

@@ -2,10 +2,11 @@
 # Builds the Jarvis app, puts it in Applications, and has it open whenever you sign in to the Mac.
 set -e
 cd "$(dirname "$0")"
+sw() { swiftc -O -target arm64-apple-macos26.0 -gnone -file-prefix-map "$PWD=." "$@"; } # runs on macOS 26.0 and up, with no folder names from this Mac inside
 OUT=$(mktemp -d)/Jarvis.app; mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers" "$OUT/Contents/Resources"
 cp Info.plist "$OUT/Contents/"; cp Jarvis.icns "$OUT/Contents/Resources/"
-swiftc -O -swift-version 5 window.swift -o "$OUT/Contents/MacOS/Jarvis"
-swiftc -O -swift-version 5 signin.swift -o "$OUT/Contents/Helpers/jarvis-signin"
+sw -swift-version 5 window.swift -o "$OUT/Contents/MacOS/Jarvis"
+sw -swift-version 5 signin.swift -o "$OUT/Contents/Helpers/jarvis-signin"
 codesign --force --sign - "$OUT/Contents/Helpers/jarvis-signin"; codesign --force --sign - "$OUT"
 [ "$1" = "--build-only" ] && { echo "$OUT"; exit; }
 AGENT=~/Library/LaunchAgents/local.vesper.signin.plist

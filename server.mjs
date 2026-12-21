@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFile, writeFile, rename, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, rm, chmod } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +18,11 @@ import { Hands } from './hands.mjs';
 import * as web from './web.mjs';
 import { DEFAULTS, clean, accentOf, atHour, address, outfit } from './public/look.js';
 import { PACE, pace } from './pace.mjs';
-import { Schoology, keep, isTest, isTestItem, workId } from './schoology.mjs';
-import { Campus } from './campus.mjs';
+import { Schoology, keep, isTest, isTestItem, workId, aim as aimSchoology } from './schoology.mjs';
+import { SCHOOL } from './school.mjs';
+import { FirstRun } from './firstrun.mjs';
+import { OLLAMA, localLanded } from './local.mjs';
+import { Campus, aim as aimCampus } from './campus.mjs';
 import { answer as gradeAnswer } from './grades.mjs';
 import { Twins } from './twins.mjs';
 import { describe, read as readLook, tags, bare as bareLook } from './photos.mjs';
@@ -34,7 +37,8 @@ import { VoiceId } from './voiceid.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const fullName = (() => { try { return execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8' }).trim(); } catch { return ''; } })() || 'me'; // whoever is signed in to this Mac
 const PORT = +process.env.PORT || 4477, DATA = process.env.JARVIS_DATA || path.join(root, 'data');
-await mkdir(DATA, { recursive: true, mode: 0o700 });
+await mkdir(DATA, { recursive: true, mode: 0o700 }); await chmod(DATA, 0o700).catch(() => {}); // yours alone, whoever made the folder
+const APP = process.env.JARVIS_APP || '/Applications/Jarvis.app'; // the installer says where it went when the shared Applications folder could not be written
 const load = (f, d) => {
   try { return { ...d, ...JSON.parse(readFileSync(path.join(DATA, f), 'utf8')) }; }
   catch (e) { if (e.code === 'ENOENT') return d; throw new Error(`${f} is damaged: ${e.message}`); }
@@ -235,12 +239,17 @@ const brain = { facts: () => memory.facts, remember: async text => { const f = {
   restore: async i => { const { test, ...n } = i; if (!memory.notes.some(x => x.id === n.id)) memory.notes.push(n); await save('memory.json', memory); },
   refresh: () => { state(true).catch(() => {}); }, reloadCalendar: () => refresh(sources.event, true)
 };
+/* The first run: a welcome, and his brain and voice downloading while everything else already works. Does nothing on a Mac that is already set up. */
+const setup = new FirstRun({ dir: path.join(DATA, 'voice'), config, save: () => save('config.json', config), model: () => brain.claude.local(), ollama: OLLAMA, voiced: () => speaker.landed(), landed: () => { localLanded(brain.claude.local()); brain.claude.prime(brain).catch(() => {}); },
+  sites: s => { for (const k of ['schoology', 'campus', 'district']) SCHOOL[k] = s[k] || ''; aimSchoology(); aimCampus(); } });
+await setup.look(); speaker.waiting = setup.voice.state !== 'ready'; brain.missing = () => setup.line(); setup.run().catch(e => console.error('setup:', e.message));
+api['GET /api/setup'] = () => setup.status(); api['POST /api/setup'] = (_, b) => setup.answer(b); api['POST /api/setup/retry'] = () => setup.retry();
 /* Each device has its own conversation, so a yes on the phone never answers a question asked on the Mac. */
 setTimeout(() => brain.claude.prime(brain).catch(() => {}), 30000).unref(); setInterval(() => brain.claude.prime(brain).catch(() => {}), 10 * 6e4).unref(); // the local brain reads your items before you ask anything
 const draftStore = load('drafts.json', {}), drafts = new Drafter({ store: draftStore, save: () => save('drafts.json', draftStore), cfg: () => config.mail, model: () => brain.claude.local(), name: () => config.name || fullName, queue: fn => brain.claude.side(fn) });
 const draftLook = () => (sources.mail.on() ? drafts.look(sources.mail.items).then(c => c && changed()).catch(e => console.error('drafts:', e.message)) : null); setTimeout(draftLook, 90000).unref(); setInterval(draftLook, 5 * 6e4).unref();
 /* "Hey Jarvis": a small app of its own listens for his name on this Mac and calls /api/wake. Its key stays the same across restarts. */
-const wakeFile = path.join(root, 'data', 'wake.key'); let wakeKey = ''; try { wakeKey = readFileSync(wakeFile, 'utf8').trim(); } catch {} if (!wakeKey) { wakeKey = randomUUID(); writeFile(wakeFile, wakeKey, { mode: 0o600 }).catch(() => {}); }
+const wakeFile = path.join(DATA, 'wake.key'); let wakeKey = ''; try { wakeKey = readFileSync(wakeFile, 'utf8').trim(); } catch {} if (!wakeKey) { wakeKey = randomUUID(); writeFile(wakeFile, wakeKey, { mode: 0o600 }).catch(() => {}); }
 let hearing = false, woke = 0;
 const startEars = () => { if (config.wake === false) return; spawn('/usr/bin/open', ['-g', '-a', path.join(root, 'mac/ears/Jarvis Ears.app'), '--args', String(PORT), wakeFile]).on('error', () => {}); };
 const stopEars = () => spawn('/usr/bin/pkill', ['-f', 'Jarvis Ears.app/Contents/MacOS/Ears']).on('error', () => {});
@@ -268,8 +277,8 @@ async function voiceAsk(text) {
 }
 /* The drop-down tab: a small app of its own (mac/tab) that shows it, takes pictures of the screen and presses things when told to. */
 const tab = new Tab({ key: wakeKey, log: m => console.error('tab:', m) });
-const hands = new Hands({ tab, web, model: () => brain.claude.local() || 'qwen3.5:9b', queue: fn => brain.claude.side(fn), confirm: (q, o) => tabTalk.confirm(q, o), log: m => console.error('hands:', m) });
-const tabTalk = new TabTalk({ fit, tab, helper, mouth, hands, busy: () => hearing, ask: async (text, over) => { const v = await voiceAsk(text); if (v) return { ...v, take: id => vesper('mac').take(id) }; const j = vesper('mac'); j.over = over; try { const r = await j.ask(text); if (r.open || r.photos) spawn('/usr/bin/open', ['-a', '/Applications/Jarvis.app']); if (r.changed) changed(); return { ...r, take: id => j.take(id) }; } finally { j.over = null; } } });
+const hands = new Hands({ tab, web, model: () => brain.claude.local() || 'qwen3.5:9b', queue: fn => brain.claude.side(fn), missing: () => setup.line(), confirm: (q, o) => tabTalk.confirm(q, o), log: m => console.error('hands:', m) });
+const tabTalk = new TabTalk({ fit, tab, helper, mouth, hands, busy: () => hearing, ask: async (text, over) => { const v = await voiceAsk(text); if (v) return { ...v, take: id => vesper('mac').take(id) }; const j = vesper('mac'); j.over = over; try { const r = await j.ask(text); if (r.open || r.photos) spawn('/usr/bin/open', ['-a', APP]); if (r.changed) changed(); return { ...r, take: id => j.take(id) }; } finally { j.over = null; } } });
 const startTab = () => spawn('/usr/bin/open', ['-g', '-a', path.join(root, 'mac/tab/Jarvis Tab.app'), '--args', String(PORT), wakeFile]).on('error', () => {});
 setTimeout(startTab, 3000).unref(); setInterval(() => tab.up || startTab(), 6e4).unref();
 function look() { return clean(config.look || {}); }
@@ -315,12 +324,12 @@ Object.assign(api, {
       catch (e) { console.error('wake: voice check failed, waking anyway:', e.message); } // a broken check never locks him out
       if (Date.now() - woke < 8000) return { ok: false };
     }
-    woke = Date.now(); const page = () => { spawn('/usr/bin/open', ['-a', '/Applications/Jarvis.app']).on('error', () => {}); for (const [r, d] of pages) if (d === 'mac') r.write('data: wake\n\n'); }; if (!tab.up) page(); else tab.ask('front', {}, 1500).catch(() => ({})).then(f => (f.bundle === 'local.vesper.app' ? page() : tabTalk.open(f))); return { ok: true };
+    woke = Date.now(); const page = () => { spawn('/usr/bin/open', ['-a', APP]).on('error', () => {}); for (const [r, d] of pages) if (d === 'mac') r.write('data: wake\n\n'); }; if (!tab.up) page(); else tab.ask('front', {}, 1500).catch(() => ({})).then(f => (f.bundle === 'local.vesper.app' ? page() : tabTalk.open(f))); return { ok: true };
   },
   'POST /api/listen': async (_, b) => { hearing = !!b.on; await helper.ask(b.on ? 'listen' : 'hush', {}, 120000); return { ok: true }; },
   'POST /api/speak': (_, b) => (b.text ? helper.ask('speak', { text: String(b.text).slice(0, 900) }) : helper.ask('quiet')),
   // The natural voice, as sound the page plays itself. With no text it just gets ready. /api/speak is the Mac's own voice, kept as a fallback.
-  'POST /api/say': async (_, b) => { if (!b.text) { speaker.ready(); return { ok: true }; } return pace(await speaker.say(fit(String(b.text)).slice(0, 600)), PACE[look().pace]); },
+  'POST /api/say': async (_, b) => { if (!b.text) { speaker.ready(); return { ok: true }; } const t = fit(String(b.text)).slice(0, 600); return pace(await speaker.say(t).catch(e => { if (e.waiting) return mouth.builtIn(t); throw e; }), PACE[look().pace]); },
   // On the Mac a line is made, then played by the Mac itself. The answer to /api/play comes once it has been heard.
   'POST /api/make': (_, b) => mouth.make(b.text || ''),
   'POST /api/play': (_, b) => mouth.play(String(b.id)),
@@ -355,7 +364,7 @@ Object.assign(api, {
 });
 async function phone(s) { s ||= await access.status(); if (s.url) s.qr = await helper.ask('qr', { text: s.url }).catch(() => null); return s; }
 /* These reach the Mac's own screen, microphone or speakers, so only the Mac may ask for them. */
-const here = new Set(['GET /api/tab', 'POST /api/tab/reply', 'POST /api/tab/event', 'POST /api/make', 'POST /api/play', 'POST /api/hush', 'POST /api/wake', 'GET /api/phone', 'POST /api/phone', 'POST /api/listen', 'POST /api/speak', 'POST /api/mac', 'POST /api/schoology', 'POST /api/campus', 'POST /api/photos', 'GET /api/photo', 'POST /api/photo', 'POST /api/connect', 'POST /api/hello']);
+const here = new Set(['GET /api/setup', 'POST /api/setup', 'POST /api/setup/retry', 'GET /api/tab', 'POST /api/tab/reply', 'POST /api/tab/event', 'POST /api/make', 'POST /api/play', 'POST /api/hush', 'POST /api/wake', 'GET /api/phone', 'POST /api/phone', 'POST /api/listen', 'POST /api/speak', 'POST /api/mac', 'POST /api/schoology', 'POST /api/campus', 'POST /api/photos', 'GET /api/photo', 'POST /api/photo', 'POST /api/connect', 'POST /api/hello']);
 /* Words spoken into a phone, turned to text on this Mac. The recording is deleted straight after. */
 async function hearPhone(req) {
   const parts = []; let n = 0; for await (const c of req) { n += c.length; if (n > 25e5) throw bad('That was too long. Try a shorter one.'); parts.push(c); }

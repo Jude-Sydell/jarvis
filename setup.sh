@@ -1,5 +1,6 @@
 #!/bin/bash
 # Sets Jarvis up on this Mac: the code's packages, the on-device brain and voice, the small Mac helpers, and a background service that keeps him running.
+# This is for building him yourself from a clone. Most people want the one line in the README instead (install.sh), which needs none of the tools below.
 # Safe to run again; it skips what is already done. Nothing here sends your data anywhere.
 set -e
 cd "$(dirname "$0")"; HERE="$PWD"; DATA="$HERE/data"; mkdir -p "$DATA/voice/turbo" "$DATA/voice/clips"; chmod 700 "$DATA"
@@ -7,6 +8,7 @@ say() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 stop() { printf '\n\033[31m%s\033[0m\n' "$1"; exit 1; }
 
 say "1/7  Checking this Mac"
+echo "This builds Jarvis from source. The one-line install in the README is easier and needs no other tools."
 [ "$(uname)" = Darwin ] || stop "Jarvis runs on macOS only."
 [ "$(uname -m)" = arm64 ] || echo "Heads up: Jarvis is built for Apple silicon (M1 or later). An Intel Mac will be very slow."
 MEM=$(( $(sysctl -n hw.memsize) / 1073741824 )); [ "$MEM" -ge 16 ] || echo "Heads up: you have ${MEM} GB of memory. 16 GB or more is recommended."
@@ -19,7 +21,7 @@ OLLAMA=$(command -v ollama || echo /Applications/Ollama.app/Contents/Resources/o
 say "2/7  Installing packages"
 npm ci --no-audit --no-fund
 
-say "3/7  Downloading the brain (Qwen3.5 9B, about 6.6 GB)"
+say "3/7  Downloading the brain (Qwen3.5 9B, about 7.6 GB)"
 "$OLLAMA" pull qwen3.5:9b
 
 say "4/7  Downloading the voice (about 700 MB)"

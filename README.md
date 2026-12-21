@@ -20,36 +20,96 @@ Everything runs on your own Mac: the AI, the voice and your data. No account, no
 ## What you need
 
 - A Mac with Apple silicon (M1 or later) and macOS 26 or newer. 16 GB of memory is recommended.
-- About 10 GB of free space, for the AI and the voice.
-- [Node.js](https://nodejs.org) 22 or newer, and [Ollama](https://ollama.com) (free; it runs the AI on your Mac).
-- Apple's Command Line Tools. setup.sh offers to install them.
+- About 11 GB of free space, for the AI and the voice.
+- For signing in to Schoology or Infinite Campus: Google Chrome or Microsoft Edge. Nothing else needs them.
+
+Nothing has to be installed first. The installer brings what Jarvis needs.
 
 ## Install
 
+1. Press **⌘ Space**, type **Terminal**, and press **Return**. A window with a line of text opens.
+2. Copy this line, paste it into that window with **⌘V**, and press **Return**:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Jude-Sydell/jarvis/main/install.sh | bash
+   ```
+
+3. Text scrolls by in five steps: checking your Mac, downloading, unpacking, starting Jarvis, and adding him to Applications. It asks no questions and needs no password.
+4. Jarvis opens by himself and asks what to call you and, if you like, your school's sites. You can skip all of it. When Terminal says "Done", you can close it.
+
+His voice (about 700 MB) and then the AI (Qwen3.5 9B, about 7.6 GB) keep downloading in the background. A line at the bottom of Jarvis shows how far along they are, and it carries on after a restart. Meanwhile you can look around, connect your calendar, email and school, and ask what is due or what is on your calendar. The Mac's built-in British voice speaks for him until his own is here. Chatting, jobs on your screen and pilot mode need the AI, so they wait for it.
+
+macOS may say that background items were added, and may name Node.js or Ollama. Those are the parts that run Jarvis, so he is ready when you sign in. The first answer after starting takes longer, while the AI loads.
+
+### What it puts on your Mac
+
+| Where | What |
+|---|---|
+| `~/Library/Application Support/Jarvis/app` | Jarvis himself |
+| `~/Library/Application Support/Jarvis/data` | Your data: settings, chats, memory, sign-ins, and the voice files |
+| `~/Library/Application Support/Jarvis/runtime` | Node.js, which runs him, and Ollama, which runs the AI. If Ollama is already running on your Mac, he uses yours and adds no other. |
+| `~/.ollama` | The AI model, where Ollama keeps its models |
+| Applications | Jarvis.app. If your account can't add apps there, it goes in the Applications folder inside your home folder. |
+| `~/Library/LaunchAgents` | Small files named `local.vesper.*` that start Jarvis when you sign in |
+
+`~` is your home folder. The Library folder is hidden: in Finder, choose Go, then Go to Folder, and paste the path.
+
+### Read it first
+
+The installer is one plain text file: [install.sh](install.sh). To download it, read it, and then run it:
+
 ```bash
-git clone https://github.com/Jude-Sydell/jarvis.git
-cd jarvis
-./setup.sh
+curl -fsSL https://raw.githubusercontent.com/Jude-Sydell/jarvis/main/install.sh -o ~/Downloads/install-jarvis.sh
+less ~/Downloads/install-jarvis.sh
+bash ~/Downloads/install-jarvis.sh
 ```
 
-setup.sh checks your Mac, installs the packages, downloads the AI (Qwen3.5 9B, about 6.6 GB) and the voice (about 700 MB), asks your name and your school's sites (all optional), builds the small Mac helpers, and starts Jarvis. Jarvis then opens at http://localhost:4477 and appears in Applications. It takes 10 to 30 minutes, mostly downloading.
+Press Q to leave `less`.
 
-The first answer after starting takes about 30 seconds while the AI loads. After that, most answers take a second or two.
+### Update
+
+Paste the install line again. Your data is kept, and if the new version doesn't start, the old one is put back. If a part that uses the microphone, screen or keyboard changed, macOS asks for its permission again.
+
+### Moving from the older setup.sh install
+
+If you installed Jarvis with `git clone` and `./setup.sh`, the install line stops and tells you which folder he runs from. You can stay on that copy (see [Build it yourself](#build-it-yourself)) or switch.
+
+To switch and keep your data, open Terminal in the old folder and run:
+
+```bash
+launchctl bootout gui/$(id -u)/local.vesper.dashboard
+ditto data "$HOME/Library/Application Support/Jarvis/data"
+curl -fsSL https://raw.githubusercontent.com/Jude-Sydell/jarvis/main/install.sh | bash -s -- --replace
+```
+
+The first line stops the old copy and the second copies your data. To start fresh, run only the last line. macOS asks for the permissions again. The old folder is left alone, so delete it once the new one works. Don't run its uninstall.sh, because an older one would remove the new Jarvis too.
 
 ## Connect your things
 
-Open **Sources** on the globe. Everything you enter stays in the `data/` folder on your Mac.
+Open **Sources** on the globe. Everything you enter stays in the data folder on your Mac.
 
 | Source | What to do |
 |---|---|
-| **Calendar** | In Google Calendar settings, pick your calendar and copy the "Secret address in iCal format". Any iCal link works. |
+| **Calendar** | Use the calendars on this Mac, so Jarvis can add and move events. Or paste a link, which he can only read: in Google Calendar settings, pick your calendar and copy the "Secret address in iCal format". Any iCal link works. |
 | **Gmail** | Turn on 2-Step Verification, make an [app password](https://myaccount.google.com/apppasswords), and enter your address and that password. Jarvis reads mail and saves drafts. He never sends. |
 | **Schoology** | Click Schoology in Sources and sign in once in the window that opens. Or paste the iCal link from your Schoology calendar. |
-| **Infinite Campus** | Click Infinite Campus in Sources and sign in once in the window that opens. Your school's address comes from setup.sh. |
+| **Infinite Campus** | Click Infinite Campus in Sources and sign in once in the window that opens. It uses the address and district code from School addresses, which Jarvis also asks for when he first opens. |
 | **Photos** | Turn on Photos in Sources. macOS asks for permission. |
 | **Phone** | Sources, then Phone. Follow the steps to install Tailscale and set a password. |
 
-macOS asks for permission the first time each part is used: the microphone and speech recognition for talking, Calendar, Photos, and **Accessibility** and **Screen Recording** for the drop-down tab. You can change any of them later in System Settings, then Privacy & Security.
+If you skipped the school questions, or change schools, open Sources, then **School addresses**, on the Mac. The district code is the word after `/portal/students/` in the Infinite Campus sign-in address.
+
+### What macOS asks for
+
+macOS asks the first time each part is needed. Say yes to the ones you want. You can change any of them later in System Settings, then Privacy & Security.
+
+| Permission | Listed as | Why |
+|---|---|---|
+| **Microphone** and **Speech Recognition** | Jarvis Ears, Jarvis | Hearing "Hey Jarvis", and hearing you when you talk to him. Speech is turned into text on your Mac. |
+| **Calendar** | Jarvis | Showing this Mac's calendars and changing events when you ask. Not needed for a calendar link. |
+| **Accessibility** | Jarvis Tab | Reading the window in front, and clicking and typing for you, from the drop-down tab and in pilot mode. |
+| **Screen Recording** | Jarvis Tab | Only for taking a picture of the window in front, when the words in it aren't enough. Pictures are never saved. |
+| **Photos** | Jarvis Photos | Finding and saving photos, and deleting only what you confirm. |
 
 ## Using him
 
@@ -59,38 +119,68 @@ macOS asks for permission the first time each part is used: the microphone and s
 - **Pilot mode:** say **"Hey Jarvis, take over"**, or add the job straight away: "Hey Jarvis, take over and tidy my desktop". **⌘⇧Return** in any app starts it without the wake word. Everything you say then goes straight to his hands, and he keeps listening for the next thing. He still asks before sending, submitting, posting or deleting. Say "that's all", "give it back" or "I'll take it from here" to end it.
 - **"What's on my screen?"** Ask out loud, from "Hey Jarvis" or the tab, and he looks and answers out loud in a few sentences. He only looks: nothing gets clicked or typed.
 - **Emergency stop:** press **Escape twice** quickly, anywhere on the Mac. He stops whatever he is doing at once: his hands, his voice and his listening.
-- **"Jarvis, learn my voice":** then say "Hey Jarvis" three times, a second or two apart. After that he only wakes for you. Say "forget my voice" to let anyone wake him again. The first time, the voice model (WeSpeaker ResNet34, about 26 MB) downloads into `data/voiceid`. Your voiceprint is kept in `data/voiceprint.json`, and no audio is saved.
+- **"Jarvis, learn my voice":** then say "Hey Jarvis" three times, a second or two apart. After that he only wakes for you. Say "forget my voice" to let anyone wake him again. The first time, the voice model (WeSpeaker ResNet34, about 26 MB) downloads. Your voiceprint stays in the data folder, and no audio is saved.
 - **Help** (bottom left) explains every feature in a few lines, with a search box.
 - **Look** (bottom right) changes how he looks and talks. Or just ask: "make it blue", "call me boss", "talk faster".
 - **Sound:** "use the speakers", "use the headphones", "be louder".
 
 ## Using Claude instead (optional, paid)
 
-Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead, which is smarter and paid per request, sign in with `ant auth login`, add credit in the Claude Console, and set `"brain": "claude-opus-5-5"` in `data/config.json`.
+Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead, which is smarter and paid per request, sign in with `ant auth login`, add credit in the Claude Console, set `"brain": "claude-opus-5-5"` in `config.json` in the data folder, and restart Jarvis (see [Troubleshooting](#troubleshooting)). What you ask him, and the items he needs to answer, then go to Anthropic.
 
 ## Privacy
 
-- Your data stays in `data/` on your Mac: settings, chats, memory, sign-ins and the voice and AI files. It is never part of this repository.
-- The AI, the voice and the voice check run on your Mac. Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices) and, from the drop-down tab, to search the web when you ask. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
+- Your data stays in the data folder on your Mac, `~/Library/Application Support/Jarvis/data`: settings, chats, memory, sign-ins and the voice files. Only your Mac account can open it. It is never part of this repository.
+- The AI, the voice and the voice check run on your Mac. After the downloads, Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices) and, from the drop-down tab, to search the web when you ask. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
 - The phone link is off until you set it up, and is protected by your password.
 
 ## Troubleshooting
 
+- **The download is stuck:** if it stopped in Terminal, paste the install line again. If it is the line at the bottom of Jarvis, read what it says, check your internet connection and free space, and press **Try again**. Both carry on from where they stopped.
+- **"Jarvis is already set up on this Mac, so nothing was changed":** he already runs from another folder, usually an older setup.sh install, and the message says which. See [Moving from the older setup.sh install](#moving-from-the-older-setupsh-install).
+- **"Another program is using port 4477"** (or 4478): the message names the program. Quit it, then paste the install line again.
+- **"Ollama on this Mac is too old":** update it from [ollama.com](https://ollama.com), then press **Try again**.
+- **Accessibility is on but he still can't click or type,** usually after an update: in System Settings, then Privacy & Security, then Accessibility, select **Jarvis Tab** and remove it with the minus button. Then ask him to do something on your screen, and he asks for it again. The same goes for Screen Recording.
 - **No voice:** check the Mac isn't muted. If his own voice isn't ready, the Mac's built-in British voice fills in.
-- **The tab can't see or press things:** in System Settings, then Privacy & Security, turn on Accessibility and Screen Recording for **Jarvis Tab**. If it's already on but still doesn't work, remove it with the minus button and add it again.
-- **Slow answers:** close other heavy apps. The AI needs about 7 GB of memory.
-- **Logs** are in `data/vesper.log`.
+- **Slow answers:** close other heavy apps. The AI needs about 8 GB of memory.
+- **Logs:** `open "$HOME/Library/Application Support/Jarvis/data/vesper.log"`
 - **Restart:** `launchctl kickstart -k gui/$(id -u)/local.vesper.dashboard`
 
 ## Uninstall
 
 ```bash
-./uninstall.sh
+curl -fsSL https://raw.githubusercontent.com/Jude-Sydell/jarvis/main/uninstall.sh | bash
 ```
 
-That stops Jarvis and removes the app and background services. Delete this folder to remove everything else.
+That stops Jarvis and removes the app, his program files and the background services, along with the Node.js and Ollama he brought. Two things stay: your data folder, in case you come back, and the AI model, in case you use it elsewhere. It tells you where they are. A few small settings and cache files that macOS keeps for every app, named `local.vesper.*` in your Library folder, also stay.
+
+To remove your data too:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Jude-Sydell/jarvis/main/uninstall.sh | bash -s -- --all
+```
+
+This can't be undone. It also deletes the AI model, but only if Jarvis brought both the model and Ollama. If you had Ollama already, delete the model with `ollama rm qwen3.5:9b`.
+
+## Build it yourself
+
+This is the older way, for changing the code or building every part yourself. If you used the install line, uninstall that copy first. You need:
+
+- Apple's Command Line Tools. setup.sh offers to install them.
+- [Node.js](https://nodejs.org) 22 or newer.
+- [Ollama](https://ollama.com), opened once so it is running.
+
+```bash
+git clone https://github.com/Jude-Sydell/jarvis.git
+cd jarvis
+./setup.sh
+```
+
+setup.sh checks your Mac, installs the packages, downloads the AI and the voice before it starts Jarvis, asks your name and your school's sites in Terminal, and builds the Mac helpers. Jarvis then runs from this folder, so keep it where it is. Your data is in its `data/` folder and the log is `data/vesper.log`. To update, run `git pull` and `./setup.sh` again. Building the helpers again makes macOS ask for their permissions again. To uninstall, run `./uninstall.sh` in the folder, then delete the folder. Your data is in it.
 
 ## Tests
+
+From a clone, after `npm ci`:
 
 ```bash
 node --test *.test.mjs
@@ -104,6 +194,7 @@ mouth.test.mjs plays sound through your speakers. Run the others with `node --te
 - Voice check: [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34), trained on VoxCeleb (Apache 2.0).
 - AI: [Qwen3.5](https://ollama.com/library/qwen3.5) through [Ollama](https://ollama.com).
 - Fonts: Michroma and Saira, from Google Fonts (SIL Open Font License).
+- The open-source packages that come with the download have their own licences. See [licenses](licenses/README.md).
 
 ## License
 

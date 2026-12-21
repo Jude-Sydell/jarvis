@@ -3,8 +3,9 @@
 # Rebuilding makes macOS ask for Photos access again.
 set -e
 cd "$(dirname "$0")"
+sw() { swiftc -O -target arm64-apple-macos26.0 -gnone -file-prefix-map "$PWD=." "$@"; } # runs on macOS 26.0 and up, with no folder names from this Mac inside
 A="Jarvis Photos.app"; mkdir -p "$A/Contents/MacOS" && cp Info.plist "$A/Contents/"
-swiftc -O -swift-version 5 photos.swift -o "$A/Contents/MacOS/Jarvis"
+sw -swift-version 5 photos.swift -o "$A/Contents/MacOS/Jarvis"
 codesign --force --sign - "$A"
 
-swiftc -O alike.swift -o jarvis-alike
+sw alike.swift -o jarvis-alike
