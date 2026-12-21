@@ -30,7 +30,7 @@ export class TabTalk {
   }
   get on() { return !!this.state; }
   show(state, more = {}) { this.state = state; if (more.text && state !== 'think') { const i = more.text.indexOf('\n\n'), end = i < 0 ? more.text.length : i; more = { ...more, text: this.fit(more.text.slice(0, end)) + more.text.slice(end) }; } this.tab.send('show', { state, ...more }); }
-  open(front) { if (this.on && this.state !== 'note') return this.close(); if (this.on) this.close(); if (this.busy()) return this.tab.send('hide'); this.over = front?.app ? { app: front.app, title: String(front.title || '').slice(0, 90) } : null; this.talk(++this.run).catch(e => this.oops(e)); }
+  open(front) { if (this.on && this.state !== 'note') return this.close(); if (this.on) this.close(); if (this.busy()) return this.tab.send('hide'); this.startPilot = !!front?.pilot; this.over = front?.app ? { app: front.app, title: String(front.title || '').slice(0, 90) } : null; this.talk(++this.run).catch(e => this.oops(e)); }
   /* Everything stops here: the microphone, his voice, the task and any question that was waiting. */
   close(stopped) {
     this.run++; this.state = ''; this.pilot = false; this.kept = null; this.abort?.abort(); this.abort = null; const w = this.waiting; this.waiting = null; w?.(false); const f = this.final; this.final = null; f?.('');
@@ -46,6 +46,7 @@ export class TabTalk {
   }
   /* Pilot mode goes on for longer, but not for ever: the microphone should not stay open all day. */
   async talk(mine) {
+    if (this.startPilot) { this.startPilot = false; this.pilot = true; if (!await this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine)) return; } // ⌘⇧Return goes straight into pilot mode
     for (let turn = 0; turn < (this.pilot ? 40 : 12) && mine === this.run; turn++) {
       const text = await this.hear(mine, !turn); if (mine !== this.run) return; if (!text || (turn && (END.test(text) || this.pilot && UNPILOT.test(text)))) return this.close();
       const more = await this.turn(text, mine); if (mine !== this.run || !more) return;

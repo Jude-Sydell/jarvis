@@ -42,3 +42,9 @@ test('a screen request that asks for action still goes to the brain', async () =
 test('only "take over" starts pilot mode', () => {
   for (const [said, want] of [['Hey Jarvis, take over', ''], ['take over.', ''], ['Jarvis take over, open mail', 'open mail'], ['take over then reply to Sam', 'reply to Sam'], ['take over the meeting notes', null], ['pilot mode', null], ['autopilot', null], ['what is the takeover date', null]]) assert.equal(pilotAsk(said), want, said);
 });
+
+test('⌘⇧Return opens the tab straight into pilot mode', async () => {
+  const r = pilotRig(); r.tab.emit('open', { app: 'Safari', pilot: true }); await tick(20);
+  assert.equal(r.t.pilot, true); assert.match(r.said.join(' '), /Taking over, sir/);
+  await r.speak('open a new tab'); assert.deepEqual(r.ran.map(x => x.q), ['open a new tab']); assert.equal(r.asked.length, 0); r.tab.emit('close'); assert.equal(r.t.pilot, false);
+});

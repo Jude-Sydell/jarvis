@@ -10,13 +10,14 @@ let codes: [String: Int] = ["space": kVK_Space, "return": kVK_Return, "tab": kVK
   "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5, "f6": kVK_F6, "f7": kVK_F7, "f8": kVK_F8, "f9": kVK_F9, "f10": kVK_F10, "f11": kVK_F11, "f12": kVK_F12, "f13": kVK_F13, "f14": kVK_F14, "f15": kVK_F15, "f16": kVK_F16, "f17": kVK_F17, "f18": kVK_F18, "f19": kVK_F19]
 
 final class App: NSObject, NSApplicationDelegate {
-  let link: Link, hands = Hands(), tab = TabView(); var hot: EventHotKeyRef?, esc: EventHotKeyRef?, chosen = "", deaf = Date.distantPast, known: [String: Bool] = [:], watch: Timer?, stamp = 0, lastEsc = Date.distantPast
+  let link: Link, hands = Hands(), tab = TabView(); var hot: EventHotKeyRef?, esc: EventHotKeyRef?, pilotKey: EventHotKeyRef?, chosen = "", deaf = Date.distantPast, known: [String: Bool] = [:], watch: Timer?, stamp = 0, lastEsc = Date.distantPast
   init(_ l: Link) { link = l }
 
   func applicationDidFinishLaunching(_ n: Notification) {
     var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-    InstallEventHandler(GetEventDispatcherTarget(), { _, e, _ in var id = EventHotKeyID(); GetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id); let n = id.id; DispatchQueue.main.async { n == 2 ? me.escape() : me.toggle() }; return noErr }, 1, &kind, nil, nil)
+    InstallEventHandler(GetEventDispatcherTarget(), { _, e, _ in var id = EventHotKeyID(); GetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id); let n = id.id; DispatchQueue.main.async { n == 2 ? me.escape() : me.toggle(pilot: n == 3) }; return noErr }, 1, &kind, nil, nil)
     look(prefs.dictionary(forKey: "look") ?? [:]); if hot == nil { _ = shortcut("space", ["cmd", "shift"]) }
+    RegisterEventHotKey(UInt32(kVK_Return), UInt32(cmdKey | shiftKey), EventHotKeyID(signature: 0x4A525653, id: 3), GetEventDispatcherTarget(), 0, &pilotKey) // ⌘⇧Return: straight into pilot mode
     tab.onStop = { [unowned self] in stop() }; tab.onClose = { [unowned self] in close() }
     tab.onAnswer = { [unowned self] y in link.event("answer", ["value": y ? "yes" : "no"]); put(.think, "") }
     hands.willAct = { [unowned self] in DispatchQueue.main.async { if !self.tab.open && !self.hands.stopped { self.put(.work, "") } } } // never act unseen: there must always be a Stop button
@@ -42,10 +43,10 @@ final class App: NSObject, NSApplicationDelegate {
   func brief(_ text: String, _ s: Double) { put(.work, text, ended: true); let mine = stamp; later(s) { if self.stamp == mine { self.away() } } }
   func lost() { brief("Jarvis isn’t answering. He may still be starting up, so try again in a moment.", 3.5) }
 
-  func toggle() {
+  func toggle(pilot: Bool = false) {
     if tab.open { return close() }; deaf = .distantPast; let f = Hands.front(); hands.target = f
     guard link.up else { return lost() }; put(.listen, "")
-    DispatchQueue.global(qos: .userInteractive).async { [self] in link.event("open", f.map { ["app": $0.app, "bundle": $0.bundle, "pid": Int($0.pid), "title": hands.title($0)] } ?? [:]) }
+    DispatchQueue.global(qos: .userInteractive).async { [self] in link.event("open", (f.map { ["app": $0.app, "bundle": $0.bundle, "pid": Int($0.pid), "title": hands.title($0)] } ?? [:]).merging(["pilot": pilot]) { $1 }) }
   }
   /* True on the second Escape within half a second, from either the hotkey or the global monitor. A third press starts over. Under 50 ms is one press seen twice, not two. */
   func twice() -> Bool { let gap = Date().timeIntervalSince(lastEsc); if gap < 0.05 { return false }; let hit = gap < 0.5; lastEsc = hit ? .distantPast : Date(); return hit }
