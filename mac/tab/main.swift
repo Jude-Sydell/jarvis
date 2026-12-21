@@ -10,7 +10,7 @@ let codes: [String: Int] = ["space": kVK_Space, "return": kVK_Return, "tab": kVK
   "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5, "f6": kVK_F6, "f7": kVK_F7, "f8": kVK_F8, "f9": kVK_F9, "f10": kVK_F10, "f11": kVK_F11, "f12": kVK_F12, "f13": kVK_F13, "f14": kVK_F14, "f15": kVK_F15, "f16": kVK_F16, "f17": kVK_F17, "f18": kVK_F18, "f19": kVK_F19]
 
 final class App: NSObject, NSApplicationDelegate {
-  let link: Link, hands = Hands(), tab = TabView(); var hot: EventHotKeyRef?, esc: EventHotKeyRef?, chosen = "", deaf = Date.distantPast, known: [String: Bool] = [:], watch: Timer?, stamp = 0
+  let link: Link, hands = Hands(), tab = TabView(); var hot: EventHotKeyRef?, esc: EventHotKeyRef?, chosen = "", deaf = Date.distantPast, known: [String: Bool] = [:], watch: Timer?, stamp = 0, lastEsc = Date.distantPast
   init(_ l: Link) { link = l }
 
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -22,6 +22,8 @@ final class App: NSObject, NSApplicationDelegate {
     hands.willAct = { [unowned self] in DispatchQueue.main.async { if !self.tab.open && !self.hands.stopped { self.put(.work, "") } } } // never act unseen: there must always be a Stop button
     link.onCommand = { [unowned self] m in take(m) }
     link.onUp = { [unowned self] on in if on { known = perms(); link.event("perms", known) } else { later(3) { if !self.link.up && self.tab.open && self.tab.state != .note { self.hands.stopped = true; self.lost() } } } }
+    // Escape twice, anywhere: listen-only, so the key still reaches the app in front. While the tab is open its own Escape hotkey takes the key instead, and escape() counts it.
+    NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [unowned self] e in if esc == nil, e.keyCode == UInt16(kVK_Escape), !e.isARepeat, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != Hands.mine { if twice() { panic() } } }
     link.start()
   }
 
@@ -45,9 +47,12 @@ final class App: NSObject, NSApplicationDelegate {
     guard link.up else { return lost() }; put(.listen, "")
     DispatchQueue.global(qos: .userInteractive).async { [self] in link.event("open", f.map { ["app": $0.app, "bundle": $0.bundle, "pid": Int($0.pid), "title": hands.title($0)] } ?? [:]) }
   }
-  func escape() { if tab.state == .work && !tab.ended || tab.state == .think { stop() } else { close() } }
+  /* True on the second Escape within half a second, from either the hotkey or the global monitor. A third press starts over. Under 50 ms is one press seen twice, not two. */
+  func twice() -> Bool { let gap = Date().timeIntervalSince(lastEsc); if gap < 0.05 { return false }; let hit = gap < 0.5; lastEsc = hit ? .distantPast : Date(); return hit }
+  func escape() { if twice() { return panic() }; if tab.state == .work && !tab.ended || tab.state == .think { stop() } else { close() } }
   /* Both of these halt his hands here first, before the server has even heard about it. */
   func stop() { hands.stopped = true; deaf = Date().addingTimeInterval(1.2); link.event("stop"); brief("Stopped", 1.3) }
+  func panic() { hands.stopped = true; deaf = Date().addingTimeInterval(1.2); link.event("panic"); brief("Stopped", 1.3) }
   func close() { hands.stopped = true; let busy = tab.state == .work && !tab.ended || tab.state == .think; deaf = Date().addingTimeInterval(1.2); away(); if busy { link.event("stop") }; link.event("close") }
 
   func look(_ m: [String: Any]) -> Void { _ = dress(m) }

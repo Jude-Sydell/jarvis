@@ -29,6 +29,7 @@ import { Speaker, VOICES } from './voice.mjs';
 import { Access } from './access.mjs';
 import { spawn } from 'node:child_process';
 import { Alerts, KINDS, newKeys, checkSub } from './alerts.mjs';
+import { VoiceId } from './voiceid.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const fullName = (() => { try { return execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8' }).trim(); } catch { return ''; } })() || 'me'; // whoever is signed in to this Mac
@@ -250,14 +251,31 @@ if (VOICES[config.voice]) speaker.voice = config.voice;
 setTimeout(() => speaker.ready(), 1500).unref(); setInterval(() => speaker.ready(), 6e4).unref(); // loaded from the start, and again if it ever stops
 const fit = t => address(t, look().callme); // whatever you asked to be called
 const mouth = new Mouth(root, { speaker, settings: () => ({ floor: config.sound?.floor ?? .3, device: config.sound?.device || '', rate: PACE[look().pace], fit }) });
+/* Knows your voice: once a voiceprint is learned, "Hey Jarvis" only wakes him for that voice. All of it stays on this Mac. */
+const voiceId = new VoiceId(path.join(DATA, 'voiceprint.json'), path.join(DATA, 'voiceid'));
+voiceId.load().then(v => v.has && v.warm()); // the model is only loaded once there is a voiceprint to check against
+const hum = t => mouth.make(t).then(l => mouth.play(l.id)).catch(e => console.error('voiceid:', e.message));
+const learnVoice = clip => voiceId.learn(clip).then(n => { if (!n) return; console.log(`wake: learning your voice, ${n} of 3`); hum(n >= 3 ? 'Got it, sir. I’ll only answer to your voice now.' : n === 2 ? 'Two, once more.' : 'One.'); },
+  e => { console.error('wake: could not learn from that one:', e.message); hum('I didn’t catch that, sir. Once more.'); });
+async function voiceAsk(text) {
+  const t = String(text || '');
+  if (/\bforget my voice\b|\banswer (to )?any ?(one|body)\b/i.test(t)) { await voiceId.forget(); return { say: 'Done, sir. I’ll answer to anyone again.' }; }
+  if (/\b(learn|teach|remember)\b.{0,15}\bmy voice\b/i.test(t)) {
+    voiceId.start(); config.voiceOnly = true; await save('config.json', config);
+    return { say: 'Say “Hey Jarvis” three times, sir, a second or two apart.', speech: ['Say my name three times, sir, a second or two apart.'] }; // spoken without the wake words, so he can't wake himself
+  }
+  return null;
+}
 /* The drop-down tab: a small app of its own (mac/tab) that shows it, takes pictures of the screen and presses things when told to. */
 const tab = new Tab({ key: wakeKey, log: m => console.error('tab:', m) });
 const hands = new Hands({ tab, web, model: () => brain.claude.local() || 'qwen3.5:9b', queue: fn => brain.claude.side(fn), confirm: (q, o) => tabTalk.confirm(q, o), log: m => console.error('hands:', m) });
-const tabTalk = new TabTalk({ fit, tab, helper, mouth, hands, busy: () => hearing, ask: async (text, over) => { const j = vesper('mac'); j.over = over; try { const r = await j.ask(text); if (r.open || r.photos) spawn('/usr/bin/open', ['-a', '/Applications/Jarvis.app']); if (r.changed) changed(); return { ...r, take: id => j.take(id) }; } finally { j.over = null; } } });
+const tabTalk = new TabTalk({ fit, tab, helper, mouth, hands, busy: () => hearing, ask: async (text, over) => { const v = await voiceAsk(text); if (v) return { ...v, take: id => vesper('mac').take(id) }; const j = vesper('mac'); j.over = over; try { const r = await j.ask(text); if (r.open || r.photos) spawn('/usr/bin/open', ['-a', '/Applications/Jarvis.app']); if (r.changed) changed(); return { ...r, take: id => j.take(id) }; } finally { j.over = null; } } });
 const startTab = () => spawn('/usr/bin/open', ['-g', '-a', path.join(root, 'mac/tab/Jarvis Tab.app'), '--args', String(PORT), wakeFile]).on('error', () => {});
 setTimeout(startTab, 3000).unref(); setInterval(() => tab.up || startTab(), 6e4).unref();
 function look() { return clean(config.look || {}); }
 const sendLook = () => { const l = look(); tab.send('look', { accent: accentOf(atHour(l)), anim: l.tabAnim, hotkey: l.hotkey }); };
+/* Escape pressed twice anywhere on the Mac: stop everything, here and on every open page. */
+tab.on('panic', () => { console.log('panic: Escape pressed twice'); tabTalk.close(true); mouth.hush(); if (hearing) { hearing = false; helper.ask('hush', {}, 5000).catch(() => {}); } for (const r of pages.keys()) r.write('data: stop\n\n'); });
 tab.on('up', sendLook); let lookHour = new Date().getHours(); setInterval(() => { const h = new Date().getHours(); if (h !== lookHour) { lookHour = h; sendLook(); } }, 30000).unref(); // the evening palette
 brain.setLook = async l => { config.look = l ? clean({ ...look(), ...l }) : clean(DEFAULTS); await save('config.json', config); sendLook(); for (const r of pages.keys()) r.write('data: look\n\n'); return config.look; };
 brain.replies = () => look().replies;
@@ -279,14 +297,26 @@ for (const e of ['level', 'heard', 'final', 'word', 'spoken']) helper.on(e, tell
 helper.on('calendar', () => config.mac && refresh(sources.event, true));
 Object.assign(api, {
   'POST /api/fresh': (_, b, d) => { vesper(d).fresh(); return { ok: true }; },
-  'POST /api/ask': async (_, b, d) => { if (b.do) return vesper(d).take(String(b.do)); const r = await vesper(d).ask(b.text); if (r.hands && d === 'mac') tabTalk.start(r.hands); return r; },
+  'POST /api/ask': async (_, b, d) => { if (b.do) return vesper(d).take(String(b.do)); const v = await voiceAsk(b.text); if (v) return v; const r = await vesper(d).ask(b.text); if (r.hands && d === 'mac') tabTalk.start(r.hands); return r; },
   'GET /api/look': () => look(),
   'POST /api/look': async (_, b) => brain.setLook(b),
   'GET /api/looks': () => brain.looks(),
   'POST /api/looks': (_, b) => brain.looks(b),
   'POST /api/tab/reply': (_, b) => { if (!tab.valid(b.key)) throw bad('Forbidden'); tab.reply(b); return { ok: true }; },
   'POST /api/tab/event': (_, b) => { if (!tab.valid(b.key)) throw bad('Forbidden'); tab.event(b); return { ok: true }; },
-  'POST /api/wake': (_, b) => { if (b.key !== wakeKey) throw bad('Forbidden'); console.log(`wake: heard his name${hearing ? ', page is listening' : ''}${tabTalk.on ? `, tab is ${tabTalk.state}` : ''}`); if (hearing || tabTalk.on || Date.now() - woke < 8000) return { ok: false }; woke = Date.now(); const page = () => { spawn('/usr/bin/open', ['-a', '/Applications/Jarvis.app']).on('error', () => {}); for (const [r, d] of pages) if (d === 'mac') r.write('data: wake\n\n'); }; if (!tab.up) page(); else tab.ask('front', {}, 1500).catch(() => ({})).then(f => (f.bundle === 'local.vesper.app' ? page() : tabTalk.open(f))); return { ok: true }; },
+  'POST /api/wake': async (_, b) => {
+    if (b.key !== wakeKey) throw bad('Forbidden'); console.log(`wake: heard his name${hearing ? ', page is listening' : ''}${tabTalk.on ? `, tab is ${tabTalk.state}` : ''}`);
+    const clip = typeof b.clip === 'string' && b.clip ? Buffer.from(b.clip, 'base64') : null;
+    // Learning comes before the other checks, since the tab is usually still open from "learn my voice". A clip heard while he is talking may be his own voice, so it is left out.
+    if (voiceId.learning && clip) { if (!mouth.now) learnVoice(clip); return { ok: false }; }
+    if (hearing || tabTalk.on || Date.now() - woke < 8000) return { ok: false };
+    if (clip && voiceId.has && config.voiceOnly !== false) {
+      try { const s = await voiceId.score(clip); if (s < voiceId.bar) { console.log(`wake: not your voice (${s.toFixed(2)})`); return { ok: false }; } console.log(`wake: your voice (${s.toFixed(2)})`); }
+      catch (e) { console.error('wake: voice check failed, waking anyway:', e.message); } // a broken check never locks him out
+      if (Date.now() - woke < 8000) return { ok: false };
+    }
+    woke = Date.now(); const page = () => { spawn('/usr/bin/open', ['-a', '/Applications/Jarvis.app']).on('error', () => {}); for (const [r, d] of pages) if (d === 'mac') r.write('data: wake\n\n'); }; if (!tab.up) page(); else tab.ask('front', {}, 1500).catch(() => ({})).then(f => (f.bundle === 'local.vesper.app' ? page() : tabTalk.open(f))); return { ok: true };
+  },
   'POST /api/listen': async (_, b) => { hearing = !!b.on; await helper.ask(b.on ? 'listen' : 'hush', {}, 120000); return { ok: true }; },
   'POST /api/speak': (_, b) => (b.text ? helper.ask('speak', { text: String(b.text).slice(0, 900) }) : helper.ask('quiet')),
   // The natural voice, as sound the page plays itself. With no text it just gets ready. /api/speak is the Mac's own voice, kept as a fallback.
@@ -358,7 +388,7 @@ const serve = outside => http.createServer(async (req, res) => {
       let body = {};
       if (req.method === 'POST') {
         if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(403, '{"error":"Forbidden"}');
-        let raw = ''; for await (const c of req) { raw += c; if (raw.length > (key === 'POST /api/tab/reply' && who.local ? 4e6 : 2e4)) throw bad('Too long'); }
+        let raw = ''; for await (const c of req) { raw += c; if (raw.length > (key === 'POST /api/tab/reply' && who.local ? 4e6 : key === 'POST /api/wake' && who.local ? 4e5 : 2e4)) throw bad('Too long'); }
         try { body = JSON.parse(raw) || {}; } catch { throw bad('Unreadable request'); }
       }
       if (key === 'POST /api/signin') { res.setHeader('set-cookie', await access.signIn(body.password, req.headers['user-agent'] || '')); return send(200, '{"ok":true}'); }

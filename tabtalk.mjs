@@ -2,6 +2,23 @@
    whatever is on screen when that is what you asked for. Stop, Escape or the shortcut again ends all of it at once. */
 import { Pause, breaths } from './public/speech.js';
 
+const END = /^(no|nope|nothing|that'?s (all|it)|thanks?|thank you|i'?m good|all good|stop|bye)\b.{0,24}$/i;
+const UNPILOT = /^(?:please |ok(?:ay)? )?(?:exit|leave|end|quit|cancel|turn off|switch off|get out of|come out of|stop) (?:the )?(?:pilot(?: mode)?|auto ?-?pilot)\b|^i'?ll take (?:it )?(?:from here|over|it back)\b|^(?:give|hand) (?:it|me) back\b/i;
+/* "Hey Jarvis, take over" is the one way in. A task can follow after a comma, "and" or "then" ("take over and rename these files"), but "take over the meeting notes" is an ordinary request. */
+const PILOT = /^(?:(?:hey |ok(?:ay)? )?jarvis[,.!]? +)?(?:(?:please|can you|could you|now) +)?take over\b(.*)$/i;
+/* The task that came with it, '' for none, or null when it isn't a request to take over. */
+export function pilotAsk(text) {
+  const m = PILOT.exec(String(text).trim()); if (!m) return null; const rest = m[1];
+  if (/^[\s.!?,]*$/.test(rest)) return ''; if (!/^\s*[,.:;!-]|^\s+(?:and|then|now)\b/i.test(rest)) return null;
+  return rest.replace(/^[\s,.:;!-]*(?:(?:and|then|now|please)\b[\s,]*)*/i, '').replace(/[.!?\s]+$/, '').trim();
+}
+/* "What's on my screen?" and the like: he only looks and answers. */
+export function screenAsk(text) {
+  const t = String(text).trim(); if (t.length > 90 || /\b(?:open|click|press|type|send|reply|fill|close|delete|buy|search|write|scroll|go to)\b/i.test(t)) return false;
+  return /\bwhat(?:'?s| is) (?:on|up on) (?:my |the |this )?screen\b|\bwhat am i (?:looking at|seeing)\b|\b(?:read|describe)(?: me)? (?:my|the|this|what'?s on (?:my|the)) screen\b|\bwhat (?:does|did) (?:this|that|it) say\b|\bwhat'?s (?:this|that) say\b/i.test(t);
+}
+const LOOK = 'Look at the screen and answer in two or three short spoken sentences. Only look: do not click, press or type anything.';
+
 export class TabTalk {
   constructor({ tab, helper, mouth, ask, hands, busy, idle = () => {}, log = console.error, hold = 2600, fit = t => t }) {
     Object.assign(this, { tab, helper, mouth, askJarvis: ask, hands, busy, idle, log, hold, fit }); this.run = 0; this.state = ''; this.waiting = null; this.mic = false;
@@ -16,24 +33,33 @@ export class TabTalk {
   open(front) { if (this.on && this.state !== 'note') return this.close(); if (this.on) this.close(); if (this.busy()) return this.tab.send('hide'); this.over = front?.app ? { app: front.app, title: String(front.title || '').slice(0, 90) } : null; this.talk(++this.run).catch(e => this.oops(e)); }
   /* Everything stops here: the microphone, his voice, the task and any question that was waiting. */
   close(stopped) {
-    this.run++; this.state = ''; this.abort?.abort(); this.abort = null; const w = this.waiting; this.waiting = null; w?.(false); const f = this.final; this.final = null; f?.('');
+    this.run++; this.state = ''; this.pilot = false; this.kept = null; this.abort?.abort(); this.abort = null; const w = this.waiting; this.waiting = null; w?.(false); const f = this.final; this.final = null; f?.('');
     if (this.mic) { this.mic = false; this.helper.ask('hush').catch(() => {}); } this.mouth.hush(); if (!stopped) this.tab.send('hide'); this.idle(); // after a stop the tab says so itself, then goes
   }
   oops(e) { this.log('tab:', e.message); if (!this.on) return; const mine = ++this.run; if (this.mic) { this.mic = false; this.helper.ask('hush').catch(() => {}); } this.show('note', { text: /Jarvis|microphone|permission|access/i.test(e.message) ? e.message : 'Something went wrong on my end, sir. Try that again?' }); void mine; }
   noted(s) { if (s === 'done' || s === 'silent') { this.pause = null; this.mic = false; this.helper.ask('hush').catch(() => this.final?.('')); } }
   async hear(mine, first) {
-    this.show('listen', { text: first ? '' : 'Anything else, sir?', level: 0 }); const done = new Promise(ok => (this.final = ok)); this.mic = true;
+    const kept = this.kept; this.kept = null; this.show('listen', { text: first ? '' : this.pilot ? `Pilot mode. Anything else, sir?${kept ? `\n\n${kept}` : ''}` : 'Anything else, sir?', level: 0 }); const done = new Promise(ok => (this.final = ok)); this.mic = true;
     try { await this.helper.ask('listen', {}, 120000); } catch (e) { this.mic = false; this.final = null; throw e; }
     if (mine !== this.run) { this.mic = false; this.helper.ask('hush').catch(() => {}); return ''; } this.pause = new Pause(performance.now(), { words: true });
     const t = setTimeout(() => this.final?.(''), 65000); try { return (await done).trim(); } finally { clearTimeout(t); this.mic = false; this.pause = null; }
   }
+  /* Pilot mode goes on for longer, but not for ever: the microphone should not stay open all day. */
   async talk(mine) {
-    for (let turn = 0; turn < 12 && mine === this.run; turn++) {
-      const text = await this.hear(mine, !turn); if (mine !== this.run) return; if (!text || (turn && /^(no|nope|nothing|that'?s (all|it)|thanks?|thank you|i'?m good|all good|stop|bye)\b.{0,24}$/i.test(text))) return this.close();
-      this.show('think', { text }); const r = await this.askJarvis(text, this.over); if (mine !== this.run) return;
-      const more = r.hands ? await this.work(r.hands, mine) : await this.answer(r, mine); if (mine !== this.run || !more) return;
+    for (let turn = 0; turn < (this.pilot ? 40 : 12) && mine === this.run; turn++) {
+      const text = await this.hear(mine, !turn); if (mine !== this.run) return; if (!text || (turn && (END.test(text) || this.pilot && UNPILOT.test(text)))) return this.close();
+      const more = await this.turn(text, mine); if (mine !== this.run || !more) return;
     }
     if (mine === this.run) this.close();
+  }
+  /* One request. A question about the screen only looks; in pilot mode everything else goes straight to the hands, which still ask before anything is sent, submitted or deleted. */
+  async turn(text, mine) {
+    if (screenAsk(text)) { const more = await this.work(`${text}\n\n${LOOK}`, mine, { look: true }); return this.pilot ? mine === this.run : more; }
+    const task = pilotAsk(text);
+    if (task !== null) { this.pilot = true; if (!task) return this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine); text = task; }
+    if (this.pilot) { await this.work(text, mine); return mine === this.run; }
+    this.show('think', { text }); const r = await this.askJarvis(text, this.over); if (mine !== this.run) return false;
+    return r.hands ? this.work(r.hands, mine) : this.answer(r, mine);
   }
   async answer(r, mine) {
     const rows = r.rows?.length ? r.rows.map(([a, b]) => (b ? `${a}  ${b}` : a)).join('\n') : '';
@@ -53,11 +79,12 @@ export class TabTalk {
   confirm(question, { yes = 'Yes', no = 'No' } = {}) { this.waiting?.(false); return new Promise(ok => { let t; const done = v => { clearTimeout(t); if (this.waiting === done) this.waiting = null; ok(v); }; this.waiting = done; this.show('ask', { text: question, yes, no }); t = setTimeout(() => done(false), 120000); }); }
   /* Also started from the dashboard, which is why it can open the tab itself. */
   async start(request) { if (this.on) this.close(); const mine = ++this.run; try { await this.work(request, mine); } catch (e) { this.oops(e); } }
-  async work(request, mine) {
-    this.abort = new AbortController(); this.show('work', { text: 'Having a look' }); this.tab.send('resume');
-    let r; try { r = await this.hands.run(request, { signal: this.abort.signal }); } catch (e) { if (mine !== this.run) return false; throw e; } finally { if (mine === this.run) this.abort = null; }
+  async work(request, mine, how = {}) {
+    this.abort = new AbortController(); this.show('work', { text: this.pilot ? 'Pilot mode' : 'Having a look' }); this.tab.send('resume');
+    let r; try { r = await this.hands.run(request, { signal: this.abort.signal, ...how }); } catch (e) { if (mine !== this.run) return false; throw e; } finally { if (mine === this.run) this.abort = null; }
     if (mine !== this.run) return false; const need = /Screen Recording turned on/.test(r.said) ? 'screen' : /Accessibility turned on/.test(r.said) ? 'access' : ''; if (need) this.tab.ask('perms', { ask: need }, 60000).catch(() => {}); // macOS shows its own prompt, which only you can answer
     const links = (r.links || []).map(l => `[${String(l.title || l.url).replace(/[[\]\n]/g, ' ')}](${String(l.url).replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))})`).join('\n'), note = [r.note, r.note?.includes?.('http') ? '' : links].filter(Boolean).join('\n\n');
-    if (!note) return this.say(r.said, mine); this.show('note', { text: `${r.said}\n\n${note}`, links: r.links }); await this.voice(r.said, mine); return false;
+    if (!note) return this.say(r.said, mine); this.show('note', { text: `${r.said}\n\n${note}`, links: r.links }); await this.voice(r.said, mine);
+    if (this.pilot && mine === this.run) this.kept = `${r.said}\n\n${note}`; return false; // in pilot mode he listens on, with the result still on the tab
   }
 }

@@ -133,10 +133,10 @@ export class Hands {
   constructor({ tab, model = () => MODEL, web = realWeb, confirm, queue = fn => fn(), log = () => {}, chat = ollama, settle = 700 }) { Object.assign(this, { tab, model, web, confirm, queue, log, chat, settle }); this.busy = false; }
 
   /* Does one request. Always resolves to { said, note?, links? }, also when it fails or is stopped. */
-  async run(request, { signal, history = [] } = {}) {
+  async run(request, { signal, history = [], look = false } = {}) { // look: only read the screen and answer, never press or type
     if (this.busy) return end("I'm still on the last thing, sir. Say stop if you want me to drop it.");
     this.busy = true; const late = AbortSignal.timeout(LIMIT);
-    try { const r = await new Task(this, String(request).slice(0, 600), AbortSignal.any([late, ...(signal ? [signal] : [])]), history).run(); return { ...r, said: sir(r.said) }; }
+    try { const r = await new Task(this, String(request).slice(0, 600), AbortSignal.any([late, ...(signal ? [signal] : [])]), history, look).run(); return { ...r, said: sir(r.said) }; }
     catch (e) {
       const m = String(e?.message || e); this.log(`hands: ended (${e instanceof Never ? 'left to you' : /^[a-z-]{3,20}$/.test(m) ? m : e?.name || 'error'})`);
       if (signal?.aborted || m === 'stopped') return end('Stopped, sir.'); if (late.aborted) return end('That was taking too long, so I stopped, sir.');
@@ -149,8 +149,8 @@ export class Hands {
 }
 
 class Task {
-  constructor(h, request, signal, history) {
-    Object.assign(this, { h, request, signal, history, view: null, seen: '', fetched: '', links: [], hosts: new Set(), urls: new Set(), refused: new Set(), bait: '', no: 0, did: new Set(), step: 0, filled: 0, typed: null, tag: randomUUID().slice(0, 8) });
+  constructor(h, request, signal, history, look) {
+    Object.assign(this, { h, request, signal, history, look, view: null, seen: '', fetched: '', links: [], hosts: new Set(), urls: new Set(), refused: new Set(), bait: '', no: 0, did: new Set(), step: 0, filled: 0, typed: null, tag: randomUUID().slice(0, 8) });
   }
   /* Everything slow goes through here, so stop works at once. */
   on(p) { this.signal.throwIfAborted(); return new Promise((ok, no) => { const off = () => no(new Error('stopped')); this.signal.addEventListener('abort', off, { once: true }); Promise.resolve(p).then(ok, no).finally(() => this.signal.removeEventListener('abort', off)); }); }
@@ -312,7 +312,7 @@ class Task {
   /* ---- The fixed paths ---- */
   async run() {
     await this.ask('resume', {}).catch(e => { if (this.signal.aborted) throw e; }); // a new request clears an earlier stop
-    const k = kind(this.request); this.h.log(`hands: ${k}`); const item = k === 'price' && named(this.request); if (item) { this.view = { gen: -1, app: '', title: '', text: '', items: [] }; const r = await this.prices({ name: item }); return typeof r === 'string' ? end(r) : end(r.said, { note: r.note, links: this.links }); }
+    const k = this.look ? 'explain' : kind(this.request); this.h.log(`hands: ${k}`); const item = k === 'price' && named(this.request); if (item) { this.view = { gen: -1, app: '', title: '', text: '', items: [] }; const r = await this.prices({ name: item }); return typeof r === 'string' ? end(r) : end(r.said, { note: r.note, links: this.links }); }
     this.show('Reading the screen');
     try { await this.read(); } catch (e) { if (!(GO.test(this.request) && (e instanceof Never || e.message === 'blocked'))) throw e; this.view = { gen: -1, app: '', title: '', text: 'This app is private, so nothing on it was read.', items: [] }; } // going somewhere else is fine from anywhere
     if (this.view.test && !GO.test(this.request)) return end(TEST_SAID);

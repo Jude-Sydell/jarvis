@@ -187,7 +187,8 @@ final class Hands {
   func focus(_ t: Target) -> AXUIElement? { axEl(root(t), "AXFocusedUIElement") }
   func guarded(_ t: Target) throws { if IsSecureEventInputEnabled() { throw Oops("secure") }; if let f = focus(t) { let q = Facts(f); if q.secure || (q.types && isSecret(q.label(f))) { throw Oops("secure") } } }
   /* Keys go straight to the one app, so they cannot end up somewhere else or set off this tab's own shortcut. */
-  func tap(_ code: Int, _ flags: CGEventFlags, _ t: Target, _ chars: [UniChar]? = nil) { for d in [true, false] { guard let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: d) else { continue }; e.flags = flags; if let chars { e.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars) }; e.postToPid(t.pid) } }
+  static let mine: Int64 = 0x4A525653 // marks his own keys, so his Escape never counts as yours
+  func tap(_ code: Int, _ flags: CGEventFlags, _ t: Target, _ chars: [UniChar]? = nil) { for d in [true, false] { guard let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: d) else { continue }; e.flags = flags; e.setIntegerValueField(.eventSourceUserData, value: Hands.mine); if let chars { e.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars) }; e.postToPid(t.pid) } }
   func type(_ n: Int?, _ g: Int, _ raw: String, _ replace: Bool) throws -> [String: Any] {
     let t = try gate(); if IsSecureEventInputEnabled() { throw Oops("secure") }; guard raw.count <= 20000 else { throw Oops("too-long") }
     let el: AXUIElement

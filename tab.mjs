@@ -37,7 +37,7 @@ export class Tab {
   reply(body) { const { key, id, ok, error, ...rest } = body ?? {}, w = this.#waiting.get(id); if (!w) return false; if (ok === true) w.ok(rest); else w.fail(String(error || 'failed')); return true; }
   event(body) { const { key, type, ...rest } = body ?? {}; if (typeof type !== 'string') return false; this.#emit(type, rest); return true; }
 
-  /* Events: open, close, stop, answer, perms, and up / down when the app connects or goes away. Returns a function that stops listening. */
+  /* Events: open, close, stop, panic (Escape pressed twice anywhere: stop everything), answer, perms, and up / down when the app connects or goes away. Returns a function that stops listening. */
   on(type, fn) { const s = this.#on.get(type) ?? new Set(); this.#on.set(type, s.add(fn)); return () => s.delete(fn); }
   #emit(type, e) { for (const fn of [...this.#on.get(type) ?? []]) try { Promise.resolve(fn(e)).catch((x) => this.#log(`tab ${type}: ${x?.message ?? x}`)); } catch (x) { this.#log(`tab ${type}: ${x?.message ?? x}`); } }
 }

@@ -5,6 +5,7 @@ import { call, post, flush, follow, saved, uid } from './sync.js';
 import { alertsView, renew, offer, later, turnOn } from './alerts.js';
 import { phoneCard, askPassword } from './phone.js';
 import { mountLook } from './look.js';
+import { mountHelp } from './help.js';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const H = 36e5, D = 24 * H;
@@ -188,7 +189,7 @@ let greeted = false; const greet = () => { if (!away || greeted || lostAt) retur
 const jump = id => { if (!id || root.classList.contains('locked')) return; const go = () => (marks.some(m => m.id === id) ? show(id) : showLoose(id)); items.some(i => i.id === id) ? go() : pull().then(go).catch(() => {}); };
 const tapped = () => { const id = new URLSearchParams(location.hash.slice(1)).get('open'); if (id) { history.replaceState(null, '', '/'); jump(id); } };
 navigator.serviceWorker?.addEventListener('message', e => jump(e.data?.open)); addEventListener('hashchange', tapped);
-let streaming = false; const stream = () => { if (!streaming) { streaming = true; follow(e => (e?.data === 'wake' ? dispatchEvent(new Event('jarvis-wake')) : e?.data === 'look' ? dispatchEvent(new Event('jarvis-look-changed')) : quietly(pull)())); } };
+let streaming = false; const stream = () => { if (!streaming) { streaming = true; follow(e => (e?.data === 'wake' ? dispatchEvent(new Event('jarvis-wake')) : e?.data === 'look' ? dispatchEvent(new Event('jarvis-look-changed')) : e?.data === 'stop' ? dispatchEvent(new Event('jarvis-stop')) : quietly(pull)())); } };
 async function pullQuotes() { if (root.classList.contains('locked')) return; const r = await call('/api/quotes', null, 12000); quotes = r.quotes; const st = quotes.filter(q => !/-USD$/.test(q.symbol)), last = Math.max(0, ...(st.length ? st : quotes).map(q => q.time)); quoteTime = !quotes.length ? 'No prices right now.' : `${!st.length ? 'Prices' : st.some(q => q.open) ? 'Market open, prices' : 'Market closed, prices'} as of ${dayGap(last) ? dayName(last) + ' ' : ''}${time(last)}`; if (!lostAt) keep(); render(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); else if (!open && !globe.chat && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); globe.turn(e.key === 'ArrowLeft' ? -.63 : .63); } });
 document.addEventListener('pointerdown', e => { if (open && !e.target.closest('#card,#labels,#main,#toast')) hide(); });
@@ -212,7 +213,9 @@ const dress = () => { globe.clock.sample(); globe.under.later(); root.classList.
 (async () => { for (let i = 0; i < 60; i++) { const f = await document.fonts.load('40px Michroma', '0').catch(() => []); if (f.length) return dress(); if (i === 12) dress(); await new Promise(r => setTimeout(r, 250)); } })(); setInterval(tick, 250);
 const quietly = f => async () => { if (!document.hidden) try { await f(); } catch (e) { console.warn(e.message); } };
 const voice = talk({ root, globe, call, pull, away: () => away, show: id => (marks.some(m => m.id === id) ? show(id) : showLoose(id)), cardOpen: () => !!open, hideCard: hide });
-mountLook({ root, globe, dock, mac: () => ['localhost', '127.0.0.1'].includes(location.hostname), opening: () => { hide(); if (globe.chat) $('#chat .x').click(); }, again: () => { tick(); if (marks.length) place(); }, play: () => window.jarvis.intro() });
+const onMac = () => ['localhost', '127.0.0.1'].includes(location.hostname), panels = {};
+panels.look = mountLook({ root, globe, dock, mac: onMac, opening: () => { panels.help?.close(true); hide(); if (globe.chat) $('#chat .x').click(); }, again: () => { tick(); if (marks.length) place(); }, play: () => window.jarvis.intro() });
+panels.help = mountHelp({ root, dock, mac: onMac, opening: () => { if (panels.look.shown) panels.look.close(); hide(); if (globe.chat) $('#chat .x').click(); } });
 setInterval(quietly(pull), 30000); setInterval(quietly(pullQuotes), 30000); document.addEventListener('visibilitychange', quietly(pull)); guard(pull)().then(() => { if (!root.classList.contains('locked')) { stream(); greet(); tapped(); } }); quietly(pullQuotes)();
 /* The Mac app says when you have signed in and when the Mac locks. It may speak up before this page has loaded, so it leaves a note. */
 window.jarvis = { hello: o => voice.hello(o?.full), intro: () => { root.classList.add('booting'); return globe.intro(() => root.classList.remove('booting')); }, lock: () => voice.hushed() };

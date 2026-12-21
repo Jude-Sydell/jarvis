@@ -9,6 +9,8 @@ Everything runs on your own Mac: the AI, the voice and your data. No account, no
 - **Your day at a glance.** School assignments and tests (Schoology), grades (Infinite Campus), Google Calendar or any calendar link, Gmail, and a stock watchlist, all on one globe.
 - **Talks back.** A natural British voice made on your Mac. Ask "what's due this week?", "add study time tomorrow at 4", "move my haircut to Friday".
 - **Works on your screen.** Press **⌘⇧Space** in any app and a small tab drops down. "Do this homework", "find this cheaper", "explain this", "reply to this email". He asks with a button before anything is sent, submitted, posted or deleted, never pays for anything or types passwords, and won't answer a live quiz or test.
+- **Pilot mode.** Say **"Hey Jarvis, take over"** and he takes the mouse and keyboard and works through what you tell him, listening for the next thing as he goes.
+- **Knows your voice.** Teach him your voice once and "Hey Jarvis" only wakes him for you, not the TV.
 - **Drafts email replies.** Important email that clearly needs an answer gets a draft in your Gmail Drafts. He never sends.
 - **Remembers.** "Remember Maya's birthday is March 3."
 - **Photos.** Find, save and tidy up duplicates and old screenshots, always asking before deleting.
@@ -54,6 +56,11 @@ macOS asks for permission the first time each part is used: the microphone and s
 - **Click** the globe to chat. **Double-click** to talk; he stops listening when you stop talking. Say "that's all" to finish.
 - **"Hey Jarvis"** works from anywhere. Say "turn off the wake word" to stop it.
 - **⌘⇧Space** opens the drop-down tab in any app. Press it again, or Escape, to stop. You can change the shortcut in Look.
+- **Pilot mode:** say **"Hey Jarvis, take over"**, or add the job straight away: "Hey Jarvis, take over and tidy my desktop". Everything you say then goes straight to his hands, and he keeps listening for the next thing. He still asks before sending, submitting, posting or deleting. Say "that's all", "give it back" or "I'll take it from here" to end it.
+- **"What's on my screen?"** Ask out loud, from "Hey Jarvis" or the tab, and he looks and answers out loud in a few sentences. He only looks: nothing gets clicked or typed.
+- **Emergency stop:** press **Escape twice** quickly, anywhere on the Mac. He stops whatever he is doing at once: his hands, his voice and his listening.
+- **"Jarvis, learn my voice":** then say "Hey Jarvis" three times, a second or two apart. After that he only wakes for you. Say "forget my voice" to let anyone wake him again. The first time, the voice model (WeSpeaker ResNet34, about 26 MB) downloads into `data/voiceid`. Your voiceprint is kept in `data/voiceprint.json`, and no audio is saved.
+- **Help** (bottom left) explains every feature in a few lines, with a search box.
 - **Look** (bottom right) changes how he looks and talks. Or just ask: "make it blue", "call me boss", "talk faster".
 - **Sound:** "use the speakers", "use the headphones", "be louder".
 
@@ -64,7 +71,7 @@ Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead,
 ## Privacy
 
 - Your data stays in `data/` on your Mac: settings, chats, memory, sign-ins and the voice and AI files. It is never part of this repository.
-- The AI and the voice run on your Mac. Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices) and, from the drop-down tab, to search the web when you ask.
+- The AI, the voice and the voice check run on your Mac. Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices) and, from the drop-down tab, to search the web when you ask. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
 - The phone link is off until you set it up, and is protected by your password.
 
 ## Troubleshooting
@@ -94,6 +101,7 @@ mouth.test.mjs plays sound through your speakers. Run the others with `node --te
 ## Credits
 
 - Voice: [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX) by Resemble AI (MIT), with [Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (Apache 2.0) as a backup. The speakers are p254, p256 and p287 from the CSTR VCTK Corpus, University of Edinburgh (CC BY 4.0), as prepared by [Kyutai](https://huggingface.co/kyutai/tts-voices).
+- Voice check: [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34), trained on VoxCeleb (Apache 2.0).
 - AI: [Qwen3.5](https://ollama.com/library/qwen3.5) through [Ollama](https://ollama.com).
 - Fonts: Michroma and Saira, from Google Fonts (SIL Open Font License).
 

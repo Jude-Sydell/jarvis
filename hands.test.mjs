@@ -127,3 +127,8 @@ test('numbered boxes are filled without asking the model again', async () => {
   let r = go([box(1, 'Answer 2'), box(2, 'Answer 1'), btn(3, 'Submit')]); let x = await r.hands.run('do this homework and fill in the answers'); assert.deepEqual(r.sent.filter(s => s[0] === 'type').map(s => [s[1].n, s[1].text]), [[2, '5'], [1, '12']]); assert.equal(r.sent.length, 2); assert.match(x.said, /filled in 2 answers/);
   for (const items of [[box(1, 'Answer 1')], [box(1, 'Answer 1', { value: 'mine' }), box(2, 'Answer 2')], [box(1, 'Name'), box(2, 'Answer 2')]]) { r = go(items); await r.hands.run('do this homework and fill in the answers'); assert.equal(r.sent.length, 0, 'unsure, so left to the model'); }
 });
+test('look-only requests just read and answer, with no tools to act with', async () => {
+  const seen = [], r = rig({ text: 'Pancake recipe. '.repeat(20), items: [btn(1, 'Send')] }, [o => { seen.push(o); return { content: 'A pancake recipe, sir.' }; }]);
+  const out = await r.hands.run("What's on my screen?\n\nOnly look: do not click, press or type anything.", { look: true });
+  assert.equal(out.said, 'A pancake recipe, sir.'); assert.equal(seen.length, 1); assert.equal(seen[0].tools, undefined); assert.deepEqual(r.sent, []); assert.deepEqual(r.asked, []);
+});
