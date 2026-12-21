@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import * as realWeb from './web.mjs';
 import { OLLAMA } from './local.mjs';
 
-const STEPS = 12, LIMIT = 6 * 60e3, MODEL = 'qwen3.5:9b', TEXT = 6000;
+const STEPS = 12, LIMIT = 6 * 60e3, MODEL = 'qwen3.5:9b', TEXT = 6000, BRIEF = 1600, SHOWN = 36, ROOM = 36000; // reading is the slow part for a local model, so between steps it gets a short version of the screen
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------- Reading labels the way a person would see them ---------- */
@@ -102,6 +102,8 @@ const SYSTEM = `You are Jarvis, working this Mac for your user. Do what the user
 - Jarvis asks the user himself before anything like sending, submitting or deleting, so just call the tool; never say you can't because it needs permission. If the user says no, do not try it another way.
 - To reply to or write a message: open the reply box, type it in the user's voice, short and natural, then finish. Only press send if the user said to send it. Never invent facts, times or promises; put [brackets] where only the user knows.
 - When filling in answers, type each into its own field. Never submit.
+- The screen you get after each step is a short version. Only if what you need is missing from it, call read_screen for all of it.
+- If typing is the last thing needed, call type_text and finish together in the same turn.
 - When the request is done, or you are stuck, call finish at once. Say only what really happened. Never state a price you did not read.`;
 
 /* One turn of the local model, on the same settings as the rest of Jarvis so it stays loaded. */
@@ -119,6 +121,13 @@ export function kind(q) {
   if (/\bwhat(?:'s| is| does| do| are)?\b.*\b(?:this|that|these|it|screen)\b|\bexplain\b|\bsummar|\btl;?dr\b|\btranslate\b|\bwhat am i looking at\b|\bhelp me understand\b/i.test(q) && !/\b(?:open|click|press|type|search|look up|find|get|go|check|reply|send)\b/i.test(q)) return 'explain';
   return 'do';
 }
+/* "Open Notes" or "open Notes and start a list": the app, and what is left to do. Nothing when it could be something on the page instead. */
+const APP = /^[\p{L}\p{N} .&+'-]+$/u, THING = /\b(?:it|this|that|these|those|them|an?|the|my|your|first|second|third|last|next|new|link|page|site|website|web|tab|window|file|folder|document|doc|e-?mail|message|picture|photo|image|video|song|menu|button|settings|homework|assignment|one|up|in|on|from|with|for|to|at)\b/i;
+export function opens(q) {
+  const m = /^(?:(?:hey |ok )?jarvis,? )?(?:(?:can|could) you |please )*(?:open|launch|switch to)(?: up)? (?:the )?(.+?)(?: app)?(?:(?:,? and(?: then)?|,? then|,) (.+))?$/i.exec(String(q).trim().replace(/[.!?\s]+$/, '')); if (!m) return null;
+  const app = m[1].trim(); return APP.test(app) && app.length <= 40 && app.split(/\s+/).length <= 3 && !THING.test(app) && !/\.\w/.test(app) ? { app, rest: m[2] || '' } : null;
+}
+const USEFUL = /\b(?:new|add|create|compose|write|edit|search|find|filter|save|done|send|reply|submit|open|close|back|next|continue|play|pause|share|delete|more|menu|settings)\b/i;
 const PICTURE = /\b(?:picture|image|photo|diagram|graph|chart|drawing|figure|map|look(?:s|ing)? (?:at|like))\b/i;
 
 /* "Find the Sony WH-1000XM5 for cheaper": the product is named, so the screen isn't needed. Empty when it is "this" or "it". */
@@ -133,11 +142,17 @@ export class Hands {
      queue: fn => runs it when the model is free. missing: () => what to say while the model is still downloading, or ''. log: step names only. web, chat and settle (ms to let a page catch up) are for tests. */
   constructor({ tab, model = () => MODEL, web = realWeb, confirm, queue = fn => fn(), missing = () => '', log = () => {}, chat = ollama, settle = 700 }) { Object.assign(this, { tab, model, web, confirm, queue, missing, log, chat, settle }); this.busy = false; }
 
+  /* Has the model read its instructions ahead of time, so the first task starts sooner. Twice with different endings: that is what makes it keep the shared part. A real task cuts in. */
+  async prime() {
+    if (this.busy || this.priming || this.missing()) return; const stop = this.priming = new AbortController();
+    try { for (const content of ['Ready?', 'Standing by.']) await this.queue(() => { stop.signal.throwIfAborted(); return this.chat({ model: this.model() || MODEL, signal: stop.signal, predict: 1, tools: TOOLS, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content }] }); }); } catch {} finally { this.priming = null; }
+  }
+
   /* Does one request. Always resolves to { said, note?, links? }, also when it fails or is stopped. */
   async run(request, { signal, history = [], look = false } = {}) { // look: only read the screen and answer, never press or type
     if (this.busy) return end("I'm still on the last thing, sir. Say stop if you want me to drop it.");
     const wait = this.missing(); if (wait) return end(wait);
-    this.busy = true; const late = AbortSignal.timeout(LIMIT);
+    this.busy = true; this.priming?.abort(); const late = AbortSignal.timeout(LIMIT);
     try { const r = await new Task(this, String(request).slice(0, 600), AbortSignal.any([late, ...(signal ? [signal] : [])]), history, look).run(); return { ...r, said: sir(r.said) }; }
     catch (e) {
       const m = String(e?.message || e); this.log(`hands: ended (${e instanceof Never ? 'left to you' : /^[a-z-]{3,20}$/.test(m) ? m : e?.name || 'error'})`);
@@ -152,7 +167,7 @@ export class Hands {
 
 class Task {
   constructor(h, request, signal, history, look) {
-    Object.assign(this, { h, request, signal, history, look, view: null, seen: '', fetched: '', links: [], hosts: new Set(), urls: new Set(), refused: new Set(), bait: '', no: 0, did: new Set(), step: 0, filled: 0, typed: null, tag: randomUUID().slice(0, 8) });
+    Object.assign(this, { h, request, signal, history, look, view: null, seen: '', fetched: '', links: [], hosts: new Set(), urls: new Set(), refused: new Set(), bait: '', no: 0, did: new Set(), mine: new Set(), step: 0, filled: 0, typed: null, tag: randomUUID().slice(0, 8) });
   }
   /* Everything slow goes through here, so stop works at once. */
   on(p) { this.signal.throwIfAborted(); return new Promise((ok, no) => { const off = () => no(new Error('stopped')); this.signal.addEventListener('abort', off, { once: true }); Promise.resolve(p).then(ok, no).finally(() => this.signal.removeEventListener('abort', off)); }); }
@@ -173,10 +188,13 @@ class Task {
     return v;
   }
   async shot() { this.show('Looking at the screen'); const s = await this.ask('screen', {}, 15000); return s.jpeg; }
-  describe(v = this.view) {
+  describe(v = this.view, full = false) {
     if (v.test) return 'A live quiz or test is on screen, so its contents are hidden from you. Do not help with it.';
-    const items = v.items.filter(i => i.enabled !== false && (i.label || i.value || i.secure || FIELD.test(i.role))).slice(0, 70).map(i => `${i.n} ${String(i.role || '').replace(/^AX/, '')} ${quote(this.clean(i.label || '(no label)'), 70)}${i.secure ? ' (secret)' : i.value ? ` = ${quote(this.clean(i.value), 60)}` : ''}`);
-    return this.wrap('screen', `App: ${v.app}\nTitle: ${v.title}${v.url ? `\nAddress: ${v.url}` : ''}\nText:\n${this.clean(v.text.slice(0, TEXT))}\n\nControls:\n${items.join('\n')}`);
+    const all = v.items.filter(i => i.enabled !== false && (i.label || i.value || i.secure || FIELD.test(i.role))).slice(0, full ? 70 : 1e4), root = w => w.replace(/(?:ing|ed|es|s|e)$/, ''), want = new Set(plain(this.request).split(' ').filter(w => w.length > 2).map(root)), room = full || MAIL.test(this.request) || FILL.test(this.request) ? TEXT : BRIEF;
+    // The boxes, the usual buttons and whatever the request mentions come first, then the rest from the top, still in the order they are on screen.
+    const score = i => (FIELD.test(i.role) ? 2 : 0) + (plain(i.label || '').split(' ').some(w => want.has(root(w))) ? 3 : 0) + (USEFUL.test(i.label || '') && String(i.label).length < 40 ? 2 : 0), keep = full || all.length <= SHOWN ? all : [...all].sort((a, b) => score(b) - score(a)).slice(0, SHOWN).sort((a, b) => all.indexOf(a) - all.indexOf(b)), text = v.text.length > room ? `${v.text.slice(0, room)}\n(more text not shown)` : v.text;
+    const items = keep.map(i => `${i.n} ${String(i.role || '').replace(/^AX/, '')} ${quote(this.clean(i.label || '(no label)'), 70)}${i.secure ? ' (secret)' : i.value ? ` = ${quote(this.clean(i.value), 60)}` : ''}`);
+    return this.wrap('screen', `App: ${v.app}\nTitle: ${v.title}${v.url ? `\nAddress: ${v.url}` : ''}\nText:\n${this.clean(text)}\n\nControls:\n${items.join('\n')}${keep.length < all.length ? `\n(${all.length - keep.length} more not shown: call read_screen if the one you need is missing)` : ''}`);
   }
 
   /* ---- The gate: returns nothing to go ahead, a question to ask first, or throws Never ---- */
@@ -255,7 +273,7 @@ class Task {
     a ||= {}; const str = (k, n = 4000) => String(a[k] ?? '').slice(0, n).trim(), NO = 'The user said no. Do not try this another way.', MOVED = () => `The screen changed first, so nothing was done. Now:\n${this.describe()}`;
     const acting = /^(?:press|type_text|key|scroll)$/.test(name); if (acting && !this.view) await this.read(); if (this.view?.test && acting) return 'A live quiz or test is on screen. Do not touch it.';
     switch (name) {
-      case 'read_screen': this.show('Reading the screen'); return this.describe(await this.read());
+      case 'read_screen': this.show('Reading the screen'); return this.describe(await this.read(), true);
       case 'look': { if (this.view?.test) return this.describe(); if (this.view) this.area(this.view, false); else await this.read(); if (this.view.test) return this.describe(); return this.wrap('picture', this.clean(await this.see(str('question', 300) || 'Describe what is on this screen.'))); }
       case 'press': {
         let i = this.item(a.n); if (!i) return `There is no control ${a.n} on the latest screen.`; if (i.enabled === false) return 'That control is greyed out.';
@@ -265,14 +283,18 @@ class Task {
       case 'type_text': {
         let i = this.item(a.n); if (!i) return `There is no control ${a.n} on the latest screen.`; if (i.enabled === false) return 'That field is greyed out.'; let text = str('text').replace(/[\p{Cf}]/gu, '').replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n]/gu, ' '); if (!text) return 'Nothing to type.';
         if (!TEXTAREA.test(i.role || '') || this.chatty(this.view, i) && !/^(?:mail|outlook|microsoft outlook)$/i.test(this.view.app) && hostOf(this.view.url) !== 'mail.google.com') text = text.replace(/\s*\n+\s*/g, ' '); // a line break could send it
+        // Writing that was already in a big box is never wiped on the model's say-so.
+        const there = String(i.value || '').trim(); if (a.replace && there && TEXTAREA.test(i.role || '') && ![...this.mine].some(t => t.startsWith(there) || there.startsWith(t))) {
+          if (!/\b(?:replace|rewrite|overwrite|clear|erase|start over)\b/i.test(this.request)) return 'There is already writing in that box, so nothing was typed. For something new, press the New button first. To add to it, call type_text without replace.';
+          if (!await this.sure(`Replace what's already written in ${quote(i.label || 'that box', 40)}?`, 'Yes, replace it')) return NO; const was = i; i = await this.again(was); if (!i || String(i.value || '').trim() !== there) return MOVED();
+        }
         const g = this.gateType(i, text); if (g.no) return g.no; if (g.ask) { if (!await this.sure(g.ask, 'Yes, type it')) return NO; const was = i; i = await this.again(was); if (!i) return MOVED(); if (this.gateType(i, text).ask !== g.ask) return MOVED(); }
-        this.show(`Typing into ${quote(i.label || 'the box', 40)}`); try { await this.act('type', i, g.ask, { text, replace: !!a.replace }); } catch (e) { if (e.moved) return MOVED(); throw e; } this.typed = { i, app: this.view.app, host: hostOf(this.view.url) }; i.value = text; this.filled++; return `Typed into ${a.n}.${this.searchBox(i) ? ' Use key return to run the search.' : ''}`;
+        this.show(`Typing into ${quote(i.label || 'the box', 40)}`); try { await this.act('type', i, g.ask, { text, replace: !!a.replace }); } catch (e) { if (e.moved) return MOVED(); throw e; } this.typed = { i, app: this.view.app, host: hostOf(this.view.url) }; i.value = text; this.mine.add(text.trim()); this.filled++; return `Typed into ${a.n}.${this.searchBox(i) ? ' Use key return to run the search.' : ''}`;
       }
       case 'key': return this.key(str('key', 20));
       case 'scroll': this.show('Scrolling'); await this.ask('scroll', { dir: a.dir === 'up' ? 'up' : 'down', amount: 3 }); return this.after(this.h.settle / 2);
       case 'open_app': {
-        const app = str('name', 40); if (!/^[\p{L}\p{N} .&+'-]+$/u.test(app)) return 'That is not an app name.'; if (NO_GO_APP.test(app.replace(/\.app$/i, ''))) throw new Never(`I don't open ${app}, sir. That one is yours.`);
-        this.show(`Opening ${app}`); await this.ask('openapp', { name: app }, 15000); return `Opened. Now:\n${await this.after(this.h.settle * 2)}`;
+        const app = str('name', 40); if (!APP.test(app)) return 'That is not an app name.'; this.show(`Opening ${app}`); await this.openApp(app); return `Opened. Now:\n${await this.after(this.h.settle * 2)}`;
       }
       case 'open_url': {
         let g; try { g = this.gateUrl(str('url', 2000), true); } catch (e) { if (e instanceof Never) throw e; return 'That address cannot be opened. Only ordinary public web pages can.'; } if (g.no) return g.no; if (g.ask && !await this.sure(g.ask, 'Open it')) return NO;
@@ -288,6 +310,7 @@ class Task {
       default: return `There is no tool called ${String(name).slice(0, 30)}.`;
     }
   }
+  openApp(app) { if (NO_GO_APP.test(app.replace(/\.app$/i, ''))) throw new Never(`I don't open ${app}, sir. That one is yours.`); return this.ask('openapp', { name: app }, 15000); }
   async key(k) {
     k = k.toLowerCase().replace(/^enter$/, 'return').replace(/^esc$/, 'escape').replace(/^page ?(up|down)$/, 'page_$1'); if (!/^(?:return|tab|escape|up|down|left|right|page_up|page_down)$/.test(k)) return 'That key is not available.';
     const was = this.view, t = this.typed; this.area(was); let asked = false;
@@ -315,6 +338,11 @@ class Task {
   async run() {
     await this.ask('resume', {}).catch(e => { if (this.signal.aborted) throw e; }); // a new request clears an earlier stop
     const k = this.look ? 'explain' : kind(this.request); this.h.log(`hands: ${k}`); const item = k === 'price' && named(this.request); if (item) { this.view = { gen: -1, app: '', title: '', text: '', items: [] }; const r = await this.prices({ name: item }); return typeof r === 'string' ? end(r) : end(r.said, { note: r.note, links: this.links }); }
+    const go = !this.look && opens(this.request);
+    if (go) try { // "open Notes" needs no thought, and "open Notes and ..." starts from there. The same rules as when the model asks for it.
+      this.show(`Opening ${go.app}`); await this.openApp(go.app); if (!go.rest) return end(`${go.app[0].toUpperCase()}${go.app.slice(1)} is open, sir.`);
+      await this.on(wait(this.h.settle * 2)); await this.read(); if (this.view.test) return end(TEST_SAID); return this.loop(`${go.app} has just been opened for you and is on screen. Now do the rest.`);
+    } catch (e) { if (this.signal.aborted || !Object.hasOwn(MISS, e.message)) throw e; } // not an app: the model works out what was meant
     this.show('Reading the screen');
     try { await this.read(); } catch (e) { if (!(GO.test(this.request) && (e instanceof Never || e.message === 'blocked'))) throw e; this.view = { gen: -1, app: '', title: '', text: 'This app is private, so nothing on it was read.', items: [] }; } // going somewhere else is fine from anywhere
     if (this.view.test && !GO.test(this.request)) return end(TEST_SAID);
@@ -386,7 +414,7 @@ Write plain text with no markdown symbols and no LaTeX. ${k === 'solve' ? 'Start
     const past = this.history.filter(m => m && /^(?:user|assistant)$/.test(m.role) && typeof m.content === 'string').slice(-4).map(m => `${m.role}: ${m.content.slice(0, 300)}`).join('\n');
     const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: `${past ? `Earlier in this conversation:\n${past}\n\n` : ''}The screen now:\n${this.describe()}\n\n${extra ? `${extra}\n\n` : ''}The user's request: ${this.request}` }]; let nudged = 0, last = '';
     while (this.step++ < STEPS) {
-      let held = 0; for (let i = messages.length - 1; i > 0; i--) if (/<<<DATA/.test(messages[i].content || '') && ++held > 2) messages[i] = { ...messages[i], content: messages[i].content.replace(/<<<DATA[\s\S]*DATA>>>/, '(an older screen, no longer current)') }; // keeps the prompt short
+      let held = 0; if (messages.reduce((n, m) => n + (m.content || '').length, 0) > ROOM) for (let i = messages.length - 1; i > 0; i--) if (/<<<DATA/.test(messages[i].content || '') && ++held > 2) messages[i] = { ...messages[i], content: messages[i].content.replace(/<<<DATA[\s\S]*DATA>>>/, '(an older screen, no longer current)') }; // only when it is running out of room: changing anything earlier makes the model read all of it again
       const m = await this.think({ messages, tools: TOOLS }), calls = (m.tool_calls || []).filter(c => c.function?.name).slice(0, 10); messages.push({ role: 'assistant', content: m.content || '', ...(calls.length ? { tool_calls: calls } : {}) });
       if (!calls.length) { if (m.content?.trim() || nudged++) return this.finish(tidy(m.content), ''); messages.push({ role: 'user', content: 'Use a tool, or call finish.' }); continue; }
       for (const [n, c] of calls.entries()) {

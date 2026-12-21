@@ -6,7 +6,7 @@ import { readFile, writeFile, rm, rename, mkdir, access } from 'node:fs/promises
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-const NEED = 3, BAR = .5;
+const NEED = 5, BAR = .5; // five clips average out how far you are from the mic
 const MODEL = { url: 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34/resolve/main/voxceleb_resnet34.onnx', file: 'wespeaker/voxceleb_resnet34.onnx', sha: '9fea6516d7ad6bf0a76c7689f5a49b65d330fad6dde96c91bb4435ffbfe056a1' };
 const unit = v => { let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) || 1; return v.map(x => x / s); };
 const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };

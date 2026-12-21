@@ -33,8 +33,8 @@ export class TabTalk {
   open(front) { if (this.on && this.state !== 'note') return this.close(); if (this.on) this.close(); if (this.busy()) return this.tab.send('hide'); this.startPilot = !!front?.pilot; this.over = front?.app ? { app: front.app, title: String(front.title || '').slice(0, 90) } : null; this.talk(++this.run).catch(e => this.oops(e)); }
   /* Everything stops here: the microphone, his voice, the task and any question that was waiting. */
   close(stopped) {
-    this.run++; this.state = ''; this.pilot = false; this.kept = null; this.abort?.abort(); this.abort = null; const w = this.waiting; this.waiting = null; w?.(false); const f = this.final; this.final = null; f?.('');
-    if (this.mic) { this.mic = false; this.helper.ask('hush').catch(() => {}); } this.mouth.hush(); if (!stopped) this.tab.send('hide'); this.idle(); // after a stop the tab says so itself, then goes
+    const flew = this.pilot; this.run++; this.state = ''; this.pilot = false; this.kept = null; this.abort?.abort(); this.abort = null; const w = this.waiting; this.waiting = null; w?.(false); const f = this.final; this.final = null; f?.('');
+    if (this.mic) { this.mic = false; this.helper.ask('hush').catch(() => {}); } this.mouth.hush(); if (!stopped) this.tab.send('hide'); this.idle(flew); // after a stop the tab says so itself, then goes
   }
   oops(e) { this.log('tab:', e.message); if (!this.on) return; const mine = ++this.run; if (this.mic) { this.mic = false; this.helper.ask('hush').catch(() => {}); } this.show('note', { text: /Jarvis|microphone|permission|access/i.test(e.message) ? e.message : 'Something went wrong on my end, sir. Try that again?' }); void mine; }
   noted(s) { if (s === 'done' || s === 'silent') { this.pause = null; this.mic = false; this.helper.ask('hush').catch(() => this.final?.('')); } }
@@ -46,7 +46,7 @@ export class TabTalk {
   }
   /* Pilot mode goes on for longer, but not for ever: the microphone should not stay open all day. */
   async talk(mine) {
-    if (this.startPilot) { this.startPilot = false; this.pilot = true; if (!await this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine)) return; } // ⌘⇧Return goes straight into pilot mode
+    if (this.startPilot) { this.startPilot = false; this.pilot = true; this.hands.prime?.(); if (!await this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine)) return; } // ⌘⇧Return goes straight into pilot mode
     for (let turn = 0; turn < (this.pilot ? 40 : 12) && mine === this.run; turn++) {
       const text = await this.hear(mine, !turn); if (mine !== this.run) return; if (!text || (turn && (END.test(text) || this.pilot && UNPILOT.test(text)))) return this.close();
       const more = await this.turn(text, mine); if (mine !== this.run || !more) return;
@@ -57,7 +57,7 @@ export class TabTalk {
   async turn(text, mine) {
     if (screenAsk(text)) { const more = await this.work(`${text}\n\n${LOOK}`, mine, { look: true }); return this.pilot ? mine === this.run : more; }
     const task = pilotAsk(text);
-    if (task !== null) { this.pilot = true; if (!task) return this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine); text = task; }
+    if (task !== null) { this.pilot = true; if (!task) this.hands.prime?.(); if (!task) return this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine); text = task; }
     if (this.pilot) { await this.work(text, mine); return mine === this.run; }
     this.show('think', { text }); const r = await this.askJarvis(text, this.over); if (mine !== this.run) return false;
     return r.hands ? this.work(r.hands, mine) : this.answer(r, mine);

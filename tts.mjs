@@ -15,7 +15,7 @@ async function make(text, voice) {
   return (await (spare ||= kokoro()))(text);
 }
 /* Short lines he says over and over ("Done, sir.") are kept on disk from the second time, so they start at once, even after a restart. */
-const said = path.join(dir, 'said'), times = new Map(), stock = t => t.length <= 60 && !/\d/.test(t), place = k => path.join(said, createHash('sha256').update(k).digest('hex').slice(0, 32) + '.wav');
+const said = path.join(dir, 'said'), times = new Map(), stock = t => t.length <= 90 && !/\d/.test(t), place = k => path.join(said, createHash('sha256').update(k).digest('hex').slice(0, 32) + '.wav');
 async function keep(k, text, wav) { const n = (times.get(k) || 0) + 1; times.set(k, n); if (n !== 2 || !stock(text)) return; await mkdir(said, { recursive: true, mode: 0o700 }); if ((await readdir(said)).length < 150) await writeFile(place(k), wav, { mode: 0o600 }); }
 const kept = new Map(); let line = Promise.resolve();
 process.on('message', ({ id, text, voice }) => { line = line.then(async () => { try {

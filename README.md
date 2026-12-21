@@ -119,7 +119,7 @@ macOS asks the first time each part is needed. Say yes to the ones you want. You
 - **Pilot mode:** say **"Hey Jarvis, take over"**, or add the job straight away: "Hey Jarvis, take over and tidy my desktop". **⌘⇧Return** in any app starts it without the wake word. Everything you say then goes straight to his hands, and he keeps listening for the next thing. He still asks before sending, submitting, posting or deleting. Say "that's all", "give it back" or "I'll take it from here" to end it.
 - **"What's on my screen?"** Ask out loud, from "Hey Jarvis" or the tab, and he looks and answers out loud in a few sentences. He only looks: nothing gets clicked or typed.
 - **Emergency stop:** press **Escape twice** quickly, anywhere on the Mac. He stops whatever he is doing at once: his hands, his voice and his listening.
-- **"Jarvis, learn my voice":** then say "Hey Jarvis" three times, a second or two apart. After that he only wakes for you. Say "forget my voice" to let anyone wake him again. The first time, the voice model (WeSpeaker ResNet34, about 26 MB) downloads. Your voiceprint stays in the data folder, and no audio is saved.
+- **"Jarvis, learn my voice":** then say "Hey Jarvis" five times, a second or two apart. After that he only wakes for you. Say "forget my voice" to let anyone wake him again. The first time, the voice model (WeSpeaker ResNet34, about 26 MB) downloads. Your voiceprint stays in the data folder, and no audio is saved.
 - **Help** (bottom left) explains every feature in a few lines, with a search box.
 - **Look** (bottom right) changes how he looks and talks. Or just ask: "make it blue", "call me boss", "talk faster".
 - **Sound:** "use the speakers", "use the headphones", "be louder".

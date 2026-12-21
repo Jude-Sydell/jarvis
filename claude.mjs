@@ -158,7 +158,7 @@ export class Claude {
     return out;
   }
   /* Background work for the same model (drafting replies) waits its turn, then the running conversation is started fresh. */
-  side(fn) { const go = this.queue = (this.queue || Promise.resolve()).catch(() => {}).then(async () => { try { return await fn(); } finally { this.thread = []; } }); clearTimeout(this.later); go.catch(() => {}).then(() => { clearTimeout(this.later); this.later = setTimeout(() => this.app && this.prime(this.app).catch(() => {}), 6000); this.later.unref?.(); }); return go; } // once, after the last step, not between steps
+  side(fn) { const go = this.queue = (this.queue || Promise.resolve()).catch(() => {}).then(async () => { try { return await fn(); } finally { this.thread = []; } }); clearTimeout(this.later); go.catch(() => {}).then(() => { clearTimeout(this.later); this.later = setTimeout(() => this.app && !this.hold?.() && this.prime(this.app).catch(() => {}), 6000); this.later.unref?.(); }); return go; } // once, after the last step, not between steps
   /* The local model starts its running conversation ahead of time, so the first question of the day is quick too. */
   async prime(app) { this.app = app; const l = this.local(); if (!l || this.thread?.length || !(await localReady(l))) return; await this.queue; if (this.thread?.length) return; const now = await this.list(app); this.thread = [{ role: 'user', content: `Your items:\n${[...now.values()].join('\n') || 'none'}` }]; this.lines = now; try { const r = await this.create(this.thread); this.thread.push({ role: 'assistant', content: r.content, raw: r.raw }); } catch { this.thread = []; } }
   /* A Jarvis reply's extras (buttons, rows, photos, a question) go on screen; its words go back to Claude. */

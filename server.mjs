@@ -32,7 +32,7 @@ import { Speaker, VOICES } from './voice.mjs';
 import { Access } from './access.mjs';
 import { spawn } from 'node:child_process';
 import { Alerts, KINDS, newKeys, checkSub } from './alerts.mjs';
-import { VoiceId } from './voiceid.mjs';
+import { VoiceId, NEEDED } from './voiceid.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const fullName = (() => { try { return execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8' }).trim(); } catch { return ''; } })() || 'me'; // whoever is signed in to this Mac
@@ -264,26 +264,29 @@ const mouth = new Mouth(root, { speaker, settings: () => ({ floor: config.sound?
 const voiceId = new VoiceId(path.join(DATA, 'voiceprint.json'), path.join(DATA, 'voiceid'));
 voiceId.load().then(v => v.has && v.warm()); // the model is only loaded once there is a voiceprint to check against
 const hum = t => mouth.make(t).then(l => mouth.play(l.id)).catch(e => console.error('voiceid:', e.message));
-const learnVoice = clip => voiceId.learn(clip).then(n => { if (!n) return; console.log(`wake: learning your voice, ${n} of 3`); hum(n >= 3 ? 'Got it, sir. I’ll only answer to your voice now.' : n === 2 ? 'Two, once more.' : 'One.'); },
+const learnVoice = clip => voiceId.learn(clip).then(n => { if (!n) return; console.log(`wake: learning your voice, ${n} of ${NEEDED}`); hum(n >= NEEDED ? 'Got it, sir. I’ll only answer to your voice now.' : ['One.', 'Two.', 'Three.', 'Four, once more.'][n - 1] || 'Again.'); },
   e => { console.error('wake: could not learn from that one:', e.message); hum('I didn’t catch that, sir. Once more.'); });
 async function voiceAsk(text) {
   const t = String(text || '');
   if (/\bforget my voice\b|\banswer (to )?any ?(one|body)\b/i.test(t)) { await voiceId.forget(); return { say: 'Done, sir. I’ll answer to anyone again.' }; }
   if (/\b(learn|teach|remember)\b.{0,15}\bmy voice\b/i.test(t)) {
     voiceId.start(); config.voiceOnly = true; await save('config.json', config);
-    return { say: 'Say “Hey Jarvis” three times, sir, a second or two apart.', speech: ['Say my name three times, sir, a second or two apart.'] }; // spoken without the wake words, so he can't wake himself
+    return { say: 'Say “Hey Jarvis” five times, sir, a second or two apart.', speech: ['Say my name five times, sir, a second or two apart.'] }; // spoken without the wake words, so he can't wake himself
   }
   return null;
 }
 /* The drop-down tab: a small app of its own (mac/tab) that shows it, takes pictures of the screen and presses things when told to. */
 const tab = new Tab({ key: wakeKey, log: m => console.error('tab:', m) });
 const hands = new Hands({ tab, web, model: () => brain.claude.local() || 'qwen3.5:9b', queue: fn => brain.claude.side(fn), missing: () => setup.line(), confirm: (q, o) => tabTalk.confirm(q, o), log: m => console.error('hands:', m) });
-const tabTalk = new TabTalk({ fit, tab, helper, mouth, hands, busy: () => hearing, ask: async (text, over) => { const v = await voiceAsk(text); if (v) return { ...v, take: id => vesper('mac').take(id) }; const j = vesper('mac'); j.over = over; try { const r = await j.ask(text); if (r.open || r.photos) spawn('/usr/bin/open', ['-a', APP]); if (r.changed) changed(); return { ...r, take: id => j.take(id) }; } finally { j.over = null; } } });
+const tabTalk = new TabTalk({ idle: flew => { if (flew) brain.claude.side(async () => {}); }, fit, tab, helper, mouth, hands, busy: () => hearing, ask: async (text, over) => { const v = await voiceAsk(text); if (v) return { ...v, take: id => vesper('mac').take(id) }; const j = vesper('mac'); j.over = over; try { const r = await j.ask(text); if (r.open || r.photos) spawn('/usr/bin/open', ['-a', APP]); if (r.changed) changed(); return { ...r, take: id => j.take(id) }; } finally { j.over = null; } } });
 const startTab = () => spawn('/usr/bin/open', ['-g', '-a', path.join(root, 'mac/tab/Jarvis Tab.app'), '--args', String(PORT), wakeFile]).on('error', () => {});
+brain.claude.hold = () => tabTalk.pilot; // in pilot mode the model stays on the job
+setTimeout(() => hands.prime(), 90000).unref();
 setTimeout(startTab, 3000).unref(); setInterval(() => tab.up || startTab(), 6e4).unref();
 function look() { return clean(config.look || {}); }
 const sendLook = () => { const l = look(); tab.send('look', { accent: accentOf(atHour(l)), anim: l.tabAnim, hotkey: l.hotkey }); };
 /* Escape pressed twice anywhere on the Mac: stop everything, here and on every open page. */
+tab.on('perms', p => console.log(`tab: permissions, accessibility ${p.access ? 'on' : 'OFF'}, screen recording ${p.screen ? 'on' : 'OFF'}`));
 tab.on('panic', () => { console.log('panic: Escape pressed twice'); tabTalk.close(true); mouth.hush(); if (hearing) { hearing = false; helper.ask('hush', {}, 5000).catch(() => {}); } for (const r of pages.keys()) r.write('data: stop\n\n'); });
 tab.on('up', sendLook); let lookHour = new Date().getHours(); setInterval(() => { const h = new Date().getHours(); if (h !== lookHour) { lookHour = h; sendLook(); } }, 30000).unref(); // the evening palette
 brain.setLook = async l => { config.look = l ? clean({ ...look(), ...l }) : clean(DEFAULTS); await save('config.json', config); sendLook(); for (const r of pages.keys()) r.write('data: look\n\n'); return config.look; };

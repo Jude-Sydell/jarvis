@@ -10,8 +10,8 @@
 # instead of doing it, and skips the port check. JARVIS_DRY=down does the same and pretends the new copy never answers.
 TEST_SHA="${JARVIS_SHA:-}"
 # scripts/package.sh --stamp fills in these two.
-VERSION="v1.0.0"
-JARVIS_SHA="053f70586f6224d2a6dcc597532c96aa369bbb56f6db45a1114ad33095b066e8"
+VERSION="v1.0.1"
+JARVIS_SHA="4f68e25e76b5a1f7c3f5c58e67cfebc22247e28abcc8a5ea2074ea7dd15997a3"
 # Official builds, from nodejs.org (SHASUMS256.txt) and Ollama's GitHub release (sha256sum.txt).
 NODE_VERSION="v24.24.0"
 NODE_SHA="a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"

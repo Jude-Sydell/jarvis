@@ -13,22 +13,23 @@ export function shape(wav, fps = 30) {
   return { env, seconds: n / rate };
 }
 export class Mouth {
-  constructor(root, { speaker, settings, spare, patience = 5500, log = console.error }) { Object.assign(this, { bin: path.join(root, 'mac/mouth/mouth'), dir: process.env.JARVIS_DATA || path.join(root, 'data'), speaker, settings, patience, log, slow: 0, spare: spare || (t => this.builtIn(t)) }); this.made = new Map(); this.now = null; this.run = 0; }
+  constructor(root, { speaker, settings, spare, patience = 25000, other = '/usr/bin/afplay', pauses = [250, 900], log = console.error }) { Object.assign(this, { bin: path.join(root, 'mac/mouth/mouth'), dir: process.env.JARVIS_DATA || path.join(root, 'data'), speaker, settings, patience, other, pauses, log, spare: spare || (t => this.builtIn(t)) }); this.made = new Map(); this.now = null; this.run = 0; }
   async make(text) {
     const { rate, fit = t => t } = this.settings(); text = fit(String(text)).slice(0, 600); const own = this.speaker.say(text); own.catch(() => {}); let t;
-    // Never a long silence: if his own voice is not ready in time, the Mac's British one says this line, and the next few while his catches up.
-    const wav = pace(await Promise.race([own, new Promise((_, no) => { t = setTimeout(() => no(new Error('slow')), Date.now() < this.slow ? 1200 : this.speaker.loaded ? this.patience * 1.5 : this.patience); })]).catch(e => { if (!e.waiting) { this.slow = Date.now() + 15000; this.log(`mouth: backup voice (${e.message})`); } return this.spare(text); }).finally(() => clearTimeout(t)), rate), id = randomUUID(), s = shape(wav); this.made.set(id, { wav, s }); while (this.made.size > 40) this.made.delete(this.made.keys().next().value);
+    // He keeps his own voice even when the Mac is busy and a line takes a while: the words are already on screen. The Mac's British one is only for when his really fails.
+    const wav = pace(await Promise.race([own, new Promise((_, no) => { t = setTimeout(() => no(new Error('slow')), this.patience); })]).catch(e => { if (!e.waiting) this.log(`mouth: backup voice (${e.message})`); return this.spare(text); }).finally(() => clearTimeout(t)), rate), id = randomUUID(), s = shape(wav); this.made.set(id, { wav, s }); while (this.made.size > 40) this.made.delete(this.made.keys().next().value);
     return { id, ...s };
   }
-  /* Resolves once the line has been heard to the end. Tries again if the output changed halfway, for example when headphones are pulled out. */
+  /* Resolves once the line has been heard to the end. Tries again after a moment if the output is changing, for example when the microphone has just closed or headphones are pulled out. Then the Mac's own player gets the same file, so it is still his voice. */
   async play(id) {
     const m = this.made.get(id); if (!m) throw Object.assign(new Error('Jarvis lost that line.'), { status: 410 }); this.made.delete(id); const run = ++this.run; this.now?.kill('SIGTERM');
     const file = path.join(this.dir, `line-${id}.wav`); await writeFile(file, m.wav, { mode: 0o600 });
-    try { for (let go = 0; go < 3; go++) { const r = await this.once(file); if (run !== this.run || !r.code) return { ok: run === this.run, ...r.info }; this.log(`mouth: ${r.info.error || r.code}`); } throw new Error('Jarvis could not reach the speakers.'); }
+    try { for (let go = 0; go < 3; go++) { const r = await this.once(file); if (run !== this.run || !r.code) return { ok: run === this.run, ...r.info }; this.log(`mouth: ${r.info.error || r.code}`); if (go < 2) { await new Promise(ok => setTimeout(ok, this.pauses[go])); if (run !== this.run) return { ok: false }; } }
+      const r = await this.once(file, this.other, [file]); if (run !== this.run || !r.code) { if (!r.code) this.log('mouth: played by the other player'); return { ok: run === this.run }; } throw new Error('Jarvis could not reach the speakers.'); }
     finally { rm(file, { force: true }).catch(() => {}); }
   }
-  once(file) { return new Promise(ok => {
-    const { floor = .3, device = '' } = this.settings(), k = this.now = spawn(this.bin, ['play', file, String(floor), device], { stdio: ['ignore', 'pipe', 'ignore'] }); let info = {}, buf = '';
+  once(file, bin = this.bin, args) { return new Promise(ok => {
+    const { floor = .3, device = '' } = this.settings(), k = this.now = spawn(bin, args || ['play', file, String(floor), device], { stdio: ['ignore', 'pipe', 'ignore'] }); let info = {}, buf = '';
     k.stdout.on('data', d => { buf += d; for (const l of buf.split('\n').slice(0, -1)) try { info = { ...info, ...JSON.parse(l) }; } catch {} buf = buf.slice(buf.lastIndexOf('\n') + 1); });
     const end = code => { if (this.now === k) this.now = null; ok({ code, info }); }; k.on('error', e => { info.error = e.message; end(9); }); k.on('close', c => end(c ?? 0));
   }); }

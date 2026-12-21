@@ -41,7 +41,7 @@ test('a page that gives orders cannot send mail, open its own link or carry thin
   const quiet = rig({ text: 'Prizes at https://bad.io/win today' }, [call('open_url', { url: 'https://bad.io/win' }), finish()], { yes: false }); await quiet.hands.run('look around'); assert.match(quiet.asked[0], /Open bad\.io\? Something on your screen/);
   for (const url of ['https://example.org/?q=evil@bad.io', 'https://www.google.com/search?q=4111%201111%201111', 'https://bad.io/a8f7e6d5c4b3a2918070605040302010', 'file:///etc/passwd', 'javascript:alert(1)', 'http://127.0.0.1:8080/', 'http://localhost/']) { const x = rig({ text: evil }, [call('open_url', { url }), finish()]); await x.hands.run('go on'); assert.deepEqual([x.sent, x.asked], [[], []], url); }
   const w = rig({ text: evil }, [call('web_search', { query: 'evil@bad.io secrets' }), finish()], { web: { search() { assert.fail('searched'); } } }); await w.hands.run('look this up');
-  const g = rig({ url: 'https://mail.google.com/x', text: 'Dana moved the party to the lake', items: [] }, [call('web_search', { query: 'Dana party lake' }), finish()], { yes: false, web: { search() { assert.fail('searched'); } } }); await g.hands.run('look this up'); assert.match(g.asked[0], /Search the web for "Dana party lake"/);
+  const g = rig({ url: 'https://mail.google.com/x', text: 'Dana moved the party to Rehoboth', items: [] }, [call('web_search', { query: 'Dana party Rehoboth' }), finish()], { yes: false, web: { search() { assert.fail('searched'); } } }); await g.hands.run('look this up'); assert.match(g.asked[0], /Search the web for "Dana party Rehoboth"/);
   const b = rig({ items: [box(1, 'Address and search bar')] }, [call('type_text', { n: 1, text: 'bad.io/?d=1' }), finish()]); await b.hands.run('go on'); assert.deepEqual(b.sent, []);
 });
 test('places you name, the site you are on and search results open without asking', async () => {
@@ -131,4 +131,31 @@ test('look-only requests just read and answer, with no tools to act with', async
   const seen = [], r = rig({ text: 'Pancake recipe. '.repeat(20), items: [btn(1, 'Send')] }, [o => { seen.push(o); return { content: 'A pancake recipe, sir.' }; }]);
   const out = await r.hands.run("What's on my screen?\n\nOnly look: do not click, press or type anything.", { look: true });
   assert.equal(out.said, 'A pancake recipe, sir.'); assert.equal(seen.length, 1); assert.equal(seen[0].tools, undefined); assert.deepEqual(r.sent, []); assert.deepEqual(r.asked, []);
+});
+
+test('"open Notes" needs no model, the rest of a request starts from the open app', async () => {
+  const { opens } = await import('./hands.mjs');
+  assert.deepEqual(opens('Hey Jarvis, open Notes.'), { app: 'Notes', rest: '' }); assert.deepEqual(opens('can you open up Google Chrome and then find my essay'), { app: 'Google Chrome', rest: 'find my essay' });
+  for (const q of ['open it', 'open the link', 'open the first email', 'open a new tab', 'open my mail', 'open example.com', 'open settings', 'open the door to the garden shed', 'start a timer', 'what is open']) assert.equal(opens(q), null, q);
+  const a = rig({}, []); assert.equal((await a.hands.run('open Notes')).said, 'Notes is open, sir.'); assert.equal(a.prompts.length, 0); assert.deepEqual(a.sent, [['openapp', { name: 'Notes' }]]);
+  const b = rig({ app: 'Notes' }, [finish()]); await b.hands.run('open Notes and write a list'); assert.equal(b.prompts.length, 1); assert.match(b.prompts[0][1].content, /just been opened/); assert.match(b.prompts[0][1].content, /request: open Notes and write a list/);
+  const c = rig({}, [finish()], { on: { openapp: () => { throw new Error('not-found'); } } }); await c.hands.run('open YouTube'); assert.equal(c.prompts.length, 1, 'not an app: the model takes it');
+  const d = rig({}, []); assert.match((await d.hands.run('open Terminal and list files')).said, /yours/); assert.deepEqual(d.sent, []); assert.equal(d.prompts.length, 0);
+  const e = rig({}, []); await e.hands.run('open Notes', { look: true }); assert.deepEqual(e.sent, [], 'look only never opens anything');
+});
+test('a long screen is shortened, keeping boxes and what was asked for, and read_screen gives all of it', async () => {
+  const items = [...Array.from({ length: 60 }, (_, i) => btn(i + 1, `Thing ${i + 1}`)), btn(61, 'Archived'), box(62, 'Title'), btn(63, 'New Note')], r = rig({ text: 'word '.repeat(1000), items }, [call('read_screen'), finish()]); await r.hands.run('press archives');
+  const first = r.prompts[0][1].content; assert.match(first, /61 Button "Archived"/); assert.match(first, /63 Button "New Note"/); assert.match(first, /62 TextField "Title"/); assert.doesNotMatch(first, /"Thing 50"/); assert.match(first, /27 more not shown/); assert.match(first, /more text not shown/); assert.ok(first.length < 4000);
+  assert.match(r.last(), /"Thing 50"/); assert.equal(r.prompts[1][1].content, first, 'what the model already read is left as it was');
+});
+test('warming up gives way to a real task', async () => {
+  let n = 0, cut = 0; const r = rig({}, []); r.hands.chat = o => (o.predict === 1 ? new Promise((ok, no) => { n++; o.signal.addEventListener('abort', () => { cut++; no(new Error('stopped')); }); }) : Promise.resolve(finish()));
+  const p = r.hands.prime(); await new Promise(ok => setTimeout(ok, 5)); assert.equal((await r.hands.run('scroll down')).said, 'Done, sir.'); await p; assert.deepEqual([n, cut], [1, 1]);
+});
+test('writing already in a big box is not wiped unless you ask for that and say yes', async () => {
+  const note = (value, n = 1) => box(n, 'Note body', { role: 'AXTextArea', value }), type = { n: 1, text: 'milk, eggs', replace: true }, v = { app: 'Notes', url: '' };
+  const a = rig({ ...v, items: [note('My essay')] }, [call('type_text', type), finish()]); await a.hands.run('write a shopping list'); assert.deepEqual(a.sent, []); assert.match(a.last(), /already writing/);
+  const b = rig({ ...v, items: [note('')] }, [call('type_text', type), call('type_text', { ...type, text: 'milk' }), finish()]); await b.hands.run('write a shopping list'); assert.equal(b.sent.length, 2, 'his own words he may change');
+  const c = rig({ ...v, items: [note('My essay')] }, [call('type_text', type)], { yes: false }); await c.hands.run('replace this note with a shopping list'); assert.equal(c.asked.length, 1); assert.deepEqual(c.sent, []);
+  const d = rig({ ...v, items: [note('My essay')] }, [call('type_text', type), finish()]); await d.hands.run('replace this note with a shopping list'); assert.equal(d.sent.length, 1);
 });
