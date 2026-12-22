@@ -148,9 +148,9 @@ export class Globe {
     const gl = this.gl = this.dots.getContext('webgl', { antialias: false, alpha: false }); if (!gl) return; this.brush = new Brush(gl, this.data); if (!this.brush.ready('dots')) { this.gl = null; return; } this.clock.setup(gl); gl.enable(gl.BLEND);
   }
   /* Puts a look on. Colours arrive as [r, g, b]. A new kind of globe waits for the old one to clear. */
-  wear(look, paint) { this.look = look; this.paint = paint; this.clock.wear(look.clock, paint.ink); this.under.later(); this.wake(); }
+  wear(look, paint) { this.look = look; this.paint = paint; this.clock.wear(look.clock, paint.time || paint.ink); this.under.later(); this.wake(); }
   /* The line under the clock is lettered by its own file, in grays. This gives those letters the page's colours. */
-  dye() { const u = this.under, read = u.read, put = u.put, main = l => /Michroma/.test(l.font); u.read = () => { read.call(u); if (!this.paint.mono) for (const l of u.letters) l.lum = main(l) ? 1 : .77; }; u.put = (g, l, x, y, fill) => put.call(u, g, l, x, y, this.paint.mono || !fill.startsWith('rgba') ? fill : `rgba(${main(l) ? this.paint.ink : this.paint.dim},${fill.slice(fill.lastIndexOf(',') + 1)}`); }
+  dye() { const u = this.under, read = u.read, put = u.put, main = l => /Michroma/.test(l.font); u.read = () => { read.call(u); if (!this.paint.mono || this.paint.own) for (const l of u.letters) l.lum = main(l) ? 1 : .77; }; u.put = (g, l, x, y, fill) => put.call(u, g, l, x, y, this.paint.mono && !this.paint.own || !fill.startsWith('rgba') ? fill : `rgba(${main(l) ? this.paint.ink : this.paint.dim},${fill.slice(fill.lastIndexOf(',') + 1)}`); }
   get quiet() { return this.still.matches || this.look.motion === 'still'; }
   handle() {
     let from = null, moved = false; const root = this.root;

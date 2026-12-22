@@ -1,20 +1,30 @@
-// Jarvis Ears: listens for "Hey Jarvis" with on-device speech recognition and tells the Jarvis server when it hears it.
+// Jarvis Ears: listens for "Hey Jarvis", or the words you chose, with on-device speech recognition and tells the Jarvis server when it hears it.
 // Its own small app, so its microphone permission is separate. Only the last 3 seconds of sound are kept, in memory; when it hears "Jarvis"
 // it sends 2.5 s of that to Jarvis with the wake call, so Jarvis can check it's your voice. Nothing is saved to disk or sent anywhere but this Mac's Jarvis.
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import AVFoundation
 import Speech
 
 let args = CommandLine.arguments
 guard args.count >= 3, let PORT = Int(args[1]), let KEY = try? String(contentsOfFile: args[2], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else { exit(2) }
-let NAME = try! NSRegularExpression(pattern: "\\b(jarvis|jarvas|jervis|jarvi[sz]e?|javis|jarves)\\b", options: [.caseInsensitive])
+// What the server wants: the words to listen for, whether to listen at all, and your own keys for pilot mode, if any. Read once; the server starts this app again when they change.
+let WANT = (args.count > 3 ? try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[3]))) : nil) as? [String: Any] ?? [:]
+let HINTS = WANT["hints"] as? [String] ?? ["Jarvis", "Hey Jarvis"], LISTEN = WANT["listen"] as? Bool ?? true, KEYS = WANT["pilot"] as? [String: Int]
+let NAME = (WANT["pattern"] as? String).flatMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) } ?? (try! NSRegularExpression(pattern: "\\b(jarvis|jarvas|jervis|jarvi[sz]e?|javis|jarves)\\b", options: [.caseInsensitive]))
+let base = "http://127.0.0.1:\(PORT)", origin = "http://localhost:\(PORT)", secret = KEY
+
+func post(_ path: String, _ body: [String: Any]) {
+  var q = URLRequest(url: URL(string: base + path)!); q.httpMethod = "POST"
+  q.setValue("application/json", forHTTPHeaderField: "content-type"); q.setValue(origin, forHTTPHeaderField: "origin")
+  q.httpBody = try? JSONSerialization.data(withJSONObject: body.merging(["key": secret]) { $1 }); URLSession.shared.dataTask(with: q).resume()
+}
 
 final class Ears {
   var engine = AVAudioEngine(), lastSound = Date()
   let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))!
-  let port: Int, key: String, name: NSRegularExpression
-  init(port: Int, key: String, name: NSRegularExpression) { self.port = port; self.key = key; self.name = name }
+  let name = NAME
   var request: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, started = Date(), quietUntil = Date.distantPast, gen = 0
   // Voice ID: the last 3 s of sound as 16 kHz mono. Only touched on audioQ (the tap runs on the audio thread, heard() on main).
   let audioQ = DispatchQueue(label: "ears.audio"), mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -38,7 +48,7 @@ final class Ears {
   func fresh() {
     gen += 1; let mine = gen
     task?.cancel(); request?.endAudio()
-    let r = SFSpeechAudioBufferRecognitionRequest(); r.shouldReportPartialResults = true; r.contextualStrings = ["Jarvis", "Hey Jarvis"]
+    let r = SFSpeechAudioBufferRecognitionRequest(); r.shouldReportPartialResults = true; r.contextualStrings = HINTS
     if recognizer.supportsOnDeviceRecognition { r.requiresOnDeviceRecognition = true }
     request = r; started = Date()
     task = recognizer.recognitionTask(with: r) { [weak self] res, err in
@@ -69,21 +79,28 @@ final class Ears {
   }
   func heard() {
     quietUntil = Date().addingTimeInterval(6)
-    audioQ.asyncAfter(deadline: .now() + 0.6) { // let the end of "Jarvis" arrive, then send the last 2.5 s with the wake call
+    audioQ.asyncAfter(deadline: .now() + 0.6) { // let the end of the phrase arrive, then send the last 2.5 s with the wake call
       var pcm = Data(capacity: min(self.recent.count, 40000) * 2)
       for x in self.recent.suffix(40000) { var v = Int16(max(-1, min(1, x)) * 32767).littleEndian; withUnsafeBytes(of: &v) { pcm.append(contentsOf: $0) } }
-      var q = URLRequest(url: URL(string: "http://127.0.0.1:\(self.port)/api/wake")!); q.httpMethod = "POST"
-      q.setValue("application/json", forHTTPHeaderField: "content-type"); q.setValue("http://localhost:\(self.port)", forHTTPHeaderField: "origin")
-      q.httpBody = try? JSONSerialization.data(withJSONObject: ["key": self.key, "clip": pcm.base64EncodedString()])
-      URLSession.shared.dataTask(with: q).resume()
+      post("/api/wake", ["clip": pcm.base64EncodedString()])
     }
     DispatchQueue.main.async { self.fresh() } // start a clean transcript, so the same words don't fire twice
   }
 }
 
-let ears = Ears(port: PORT, key: KEY, name: NAME)
-SFSpeechRecognizer.requestAuthorization { st in
-  guard st == .authorized else { exit(4) }
-  AVCaptureDevice.requestAccess(for: .audio) { ok in guard ok else { exit(5) }; DispatchQueue.main.async { ears.start() } }
+let app = NSApplication.shared; app.setActivationPolicy(.accessory)
+// Your keys for pilot mode. A shortcut like this needs no permission, so it works even if listening was not allowed.
+var hot: EventHotKeyRef?, keyed = false
+if let k = KEYS, let code = k["code"], let mods = k["mods"], mods & (cmdKey | optionKey | controlKey) != 0 {
+  var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+  InstallEventHandler(GetEventDispatcherTarget(), { _, _, _ in post("/api/pilot", [:]); return noErr }, 1, &kind, nil, nil)
+  keyed = RegisterEventHotKey(UInt32(code), UInt32(mods), EventHotKeyID(signature: 0x4A454152, id: 1), GetEventDispatcherTarget(), 0, &hot) == noErr
 }
-RunLoop.main.run()
+let ears = Ears()
+if LISTEN {
+  SFSpeechRecognizer.requestAuthorization { st in
+    guard st == .authorized else { if keyed { return }; exit(4) }
+    AVCaptureDevice.requestAccess(for: .audio) { ok in guard ok else { if keyed { return }; exit(5) }; DispatchQueue.main.async { ears.start() } }
+  }
+} else if !keyed { exit(0) }
+app.run()

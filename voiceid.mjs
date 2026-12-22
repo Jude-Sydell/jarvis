@@ -6,7 +6,10 @@ import { readFile, writeFile, rm, rename, mkdir, access } from 'node:fs/promises
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-const NEED = 5, BAR = .5; // five clips average out how far you are from the mic
+const NEED = 5; // five clips average out how far you are from the mic
+/* The same voice scores .42 to .49 through another mic (AirPods, say) than the one it was learned on, and .5 to .8 on that one. 43 made-up voices saying his name reached .30 at most.
+   Between NEAR and BAR it takes a second try soon after, which you make anyway when he does not answer. */
+const BAR = .4, NEAR = .34, AGAIN = 20e3;
 const MODEL = { url: 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34/resolve/main/voxceleb_resnet34.onnx', file: 'wespeaker/voxceleb_resnet34.onnx', sha: '9fea6516d7ad6bf0a76c7689f5a49b65d330fad6dde96c91bb4435ffbfe056a1' };
 const unit = v => { let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) || 1; return v.map(x => x / s); };
 const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
@@ -47,8 +50,10 @@ export function fbank(f) {
 export class VoiceId {
   /* net, for tests: an async function from 16 kHz float samples to an embedding, in place of the model. */
   constructor(file, cache, { net, log = m => console.error('voiceid:', m) } = {}) { this.file = file; this.cache = cache; this.net = net; this.log = log; this.print = null; this.learning = null; this.bar = BAR; }
-  async load() { try { const j = JSON.parse(await readFile(this.file, 'utf8')); if (j.model !== MODEL.file) return this; this.print = j.print; this.bar = j.bar ?? this.bar; } catch {} return this; }
+  async load() { try { const j = JSON.parse(await readFile(this.file, 'utf8')); if (j.model !== MODEL.file) return this; this.print = j.print; this.phrase = j.phrase || 'hey jarvis'; } catch {} return this; }
   get has() { return !!this.print; }
+  /* A voice sounds different saying other words, so a voiceprint only counts for the phrase it was learned on. */
+  knows(phrase) { return this.has && this.phrase === String(phrase).toLowerCase(); }
   model() {
     if (this.net) return Promise.resolve(this.net);
     return this.m ||= (async () => {
@@ -65,12 +70,14 @@ export class VoiceId {
   warm() { return this.model().then(() => this, e => { this.log(e.message); return this; }); }
   async embed(pcm) { const f = voiced(pcm); if (f.length < 16000 * .35) throw new Error('too short'); return unit(await (await this.model())(f)); }
   async score(pcm) { if (!this.print) return 1; return cos(await this.embed(pcm), this.print); }
-  start() { this.learning = []; this.warm(); }
+  /* Is this score you? */
+  passes(s, now = Date.now()) { const again = now - (this.near ?? -Infinity) < AGAIN; if (s >= this.bar || s >= NEAR && again) { this.near = undefined; return true; } if (s >= NEAR) this.near = now; return false; }
+  start(phrase = 'Hey Jarvis') { this.words = String(phrase).toLowerCase(); this.learning = []; this.warm(); }
   /* Returns how many good clips it has so far; at NEED the voiceprint is saved and learning ends. */
   async learn(pcm) {
     const got = this.learning; if (!got) return 0; const e = await this.embed(pcm); if (this.learning !== got) return 0; got.push(e); if (got.length < NEED) return got.length;
-    const avg = got[0].map((_, i) => got.reduce((s, v) => s + v[i], 0) / got.length); this.print = unit(avg); this.learning = null;
-    await writeFile(this.file, JSON.stringify({ print: this.print, bar: this.bar, model: MODEL.file, made: new Date().toISOString() }), { mode: 0o600 }); return NEED;
+    const avg = got[0].map((_, i) => got.reduce((s, v) => s + v[i], 0) / got.length); this.print = unit(avg); this.phrase = this.words; this.learning = null;
+    await writeFile(this.file, JSON.stringify({ print: this.print, phrase: this.phrase, model: MODEL.file, made: new Date().toISOString() }), { mode: 0o600 }); return NEED;
   }
   async forget() { this.print = null; this.learning = null; await rm(this.file, { force: true }); }
 }

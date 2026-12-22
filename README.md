@@ -114,14 +114,14 @@ macOS asks the first time each part is needed. Say yes to the ones you want. You
 ## Using him
 
 - **Click** the globe to chat. **Double-click** to talk; he stops listening when you stop talking. Say "that's all" to finish.
-- **"Hey Jarvis"** works from anywhere. Say "turn off the wake word" to stop it.
+- **"Hey Jarvis"** works from anywhere. Say "turn off the wake word" to stop it. You can choose other words in Look, under Jarvis; if you taught him your voice, teach him again with the new words.
 - **⌘⇧Space** opens the drop-down tab in any app. Press it again, or Escape, to stop. You can change the shortcut in Look.
-- **Pilot mode:** say **"Hey Jarvis, take over"**, or add the job straight away: "Hey Jarvis, take over and tidy my desktop". **⌘⇧Return** in any app starts it without the wake word. Everything you say then goes straight to his hands, and he keeps listening for the next thing. He still asks before sending, submitting, posting or deleting. Say "that's all", "give it back" or "I'll take it from here" to end it.
+- **Pilot mode:** say **"Hey Jarvis, take over"**, or add the job straight away: "Hey Jarvis, take over and tidy my desktop". **⌘⇧Return** in any app starts it without the wake word, and you can add keys of your own in Look, under Tab. Everything you say then goes straight to his hands, and he keeps listening for the next thing. He still asks before sending, submitting, posting or deleting. Say "that's all", "give it back" or "I'll take it from here" to end it.
 - **"What's on my screen?"** Ask out loud, from "Hey Jarvis" or the tab, and he looks and answers out loud in a few sentences. He only looks: nothing gets clicked or typed.
 - **Emergency stop:** press **Escape twice** quickly, anywhere on the Mac. He stops whatever he is doing at once: his hands, his voice and his listening.
 - **"Jarvis, learn my voice":** then say "Hey Jarvis" five times, a second or two apart. After that he only wakes for you. Say "forget my voice" to let anyone wake him again. The first time, the voice model (WeSpeaker ResNet34, about 26 MB) downloads. Your voiceprint stays in the data folder, and no audio is saved.
 - **Help** (bottom left) explains every feature in a few lines, with a search box.
-- **Look** (bottom right) changes how he looks and talks. Or just ask: "make it blue", "call me boss", "talk faster".
+- **Look** (bottom right) changes how he looks and talks, down to the color of each kind of text. Or just ask: "make it blue", "call me boss", "talk faster".
 - **Sound:** "use the speakers", "use the headphones", "be louder".
 
 ## Using Claude instead (optional, paid)

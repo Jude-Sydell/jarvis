@@ -20,8 +20,8 @@ export function screenAsk(text) {
 const LOOK = 'Look at the screen and answer in two or three short spoken sentences. Only look: do not click, press or type anything.';
 
 export class TabTalk {
-  constructor({ tab, helper, mouth, ask, hands, busy, idle = () => {}, log = console.error, hold = 2600, fit = t => t }) {
-    Object.assign(this, { tab, helper, mouth, askJarvis: ask, hands, busy, idle, log, hold, fit }); this.run = 0; this.state = ''; this.waiting = null; this.mic = false;
+  constructor({ tab, helper, mouth, ask, hands, busy, idle = () => {}, log = console.error, hold = 2600, fit = t => t, unname = t => t }) {
+    Object.assign(this, { tab, helper, mouth, askJarvis: ask, hands, busy, idle, log, hold, fit, unname }); this.run = 0; this.state = ''; this.waiting = null; this.mic = false;
     tab.on('open', e => this.open(e)); tab.on('close', () => this.on && this.close()); tab.on('stop', () => this.close(true));
     tab.on('answer', e => { const w = this.waiting; this.waiting = null; w?.(e.value === 'yes'); });
     helper.on('level', m => { if (!this.mic) return; this.tab.send('level', { level: m.level }); if (this.pause) this.noted(this.pause.level(m.level, performance.now())); });
@@ -46,9 +46,9 @@ export class TabTalk {
   }
   /* Pilot mode goes on for longer, but not for ever: the microphone should not stay open all day. */
   async talk(mine) {
-    if (this.startPilot) { this.startPilot = false; this.pilot = true; this.hands.prime?.(); if (!await this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine)) return; } // ⌘⇧Return goes straight into pilot mode
+    if (this.startPilot) { this.startPilot = false; this.pilot = true; this.hands.prime?.(); if (!await this.say('Taking over, sir. Tell me what to do, and press Escape twice to stop me.', mine)) return; } // ⌘⇧Return, or keys of your own, go straight into pilot mode
     for (let turn = 0; turn < (this.pilot ? 40 : 12) && mine === this.run; turn++) {
-      const text = await this.hear(mine, !turn); if (mine !== this.run) return; if (!text || (turn && (END.test(text) || this.pilot && UNPILOT.test(text)))) return this.close();
+      const text = this.unname(await this.hear(mine, !turn)); if (mine !== this.run) return; if (!text || (turn && (END.test(text) || this.pilot && UNPILOT.test(text)))) return this.close();
       const more = await this.turn(text, mine); if (mine !== this.run || !more) return;
     }
     if (mine === this.run) this.close();

@@ -20,3 +20,10 @@ test('a voiceprint from another model is not used', async () => { const { dir, v
 test('the real model, if it is here, gives the same print for the same clip', { skip: await access(path.join(import.meta.dirname, 'data/voiceid/wespeaker/voxceleb_resnet34.onnx')).then(() => false, () => 'model not downloaded') }, async () => {
   const v = new VoiceId('/nonexistent', path.join(import.meta.dirname, 'data/voiceid')), a = await v.embed(clip(180, 1.5)), b = await v.embed(clip(180, 1.5)); assert.equal(a.length, 256); assert.ok(a.reduce((s, x, i) => s + x * b[i], 0) > .999);
 });
+
+test('your voice through another mic still counts, and a near miss counts the second time', async () => {
+  const { dir, v } = await make(), { writeFile } = await import('node:fs/promises'); v.start(); for (let i = 0; i < NEEDED; i++) await v.learn(clip(200));
+  await writeFile(v.file, JSON.stringify({ ...JSON.parse(await readFile(v.file, 'utf8')), bar: .5 })); const b = await new VoiceId(v.file, dir, { net }).load(); // a voiceprint saved before the bar came down
+  for (const s of [.42, .43, .46, .49]) assert.ok(b.passes(s, 0), `${s}`); assert.equal(b.passes(.3, 0), false); assert.equal(b.passes(.3, 1000), false);
+  assert.equal(b.passes(.36, 1000), false); assert.equal(b.passes(.36, 9000), true); assert.equal(b.passes(.36, 10000), false, 'each near miss is used once'); assert.equal(b.passes(.36, 60000), false, 'too long after'); await rm(dir, { recursive: true });
+});
