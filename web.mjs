@@ -107,6 +107,31 @@ export async function search(query, n = 8, o = {}) {
   return out;
 }
 
+/* A search with the useful part of the best pages already read: [{ title, url, snippet, text? }]. Short, because a model on this Mac reads slowly. */
+export async function lookup(query, o = {}) {
+  const r = await search(query, 5, o), want = [...new Set(flat(query).match(/[a-z\d]{3,}/g) || [])];
+  const pages = await Promise.all(r.slice(0, 3).map(x => readPage(x.url, { ...o, ms: 3500 }).then(p => gist(p.text, want), () => ''))); let left = 2;
+  return r.map((x, i) => ({ title: x.title.slice(0, 120), url: x.url, snippet: x.snippet.slice(0, 260), ...(pages[i] && left-- > 0 ? { text: pages[i] } : {}) }));
+}
+/* The few passages that mention what was asked. */
+export function gist(text, want, room = 700) {
+  const l = text.split('\n').map((t, i) => ({ t: t.trim().slice(0, 350), i })).filter(x => x.t.length > 40).map(x => ({ ...x, n: want.filter(w => flat(x.t).includes(w)).length })).filter(x => x.n > 0).sort((a, b) => b.n - a.n || a.i - b.i), out = []; let n = 0;
+  for (const x of l) { if (n + x.t.length > room) continue; out.push(x); n += x.t.length; } return out.sort((a, b) => a.i - b.i).map(x => x.t).join('\n');
+}
+
+/* The forecast, from Open-Meteo (free, no account). Only the name of the town is sent. */
+const SKY = c => (c === 0 ? 'clear' : c < 3 ? 'partly cloudy' : c === 3 ? 'cloudy' : c < 50 ? 'foggy' : c < 58 ? 'drizzle' : c < 68 ? 'rain' : c < 78 ? 'snow' : c < 83 ? 'showers' : c < 87 ? 'snow showers' : 'thunderstorms');
+const wet = (c, p) => (c >= 50 && p != null && p < 50 ? `maybe ${SKY(c)}, but probably not` : SKY(c)); // the forecast can say "rain" at a 33% chance
+export async function weather(place, o = {}) {
+  const [town, ...rest] = String(place).split(',').map(s => s.trim()).filter(Boolean); if (!town) throw fail('not-found');
+  const found = JSON.parse((await load(`https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&name=${encodeURIComponent(town.slice(0, 60))}`, o)).body).results || [], part = x => flat(STATES[x.toUpperCase()] || x).replace(/^(?:uk|england|great britain)$/, 'united kingdom').replace(/^(?:usa|u\.s\.a?\.?|us|america)$/, 'united states');
+  const at = found.find(f => rest.every(x => [f.admin1, f.country, f.country_code].some(v => v && flat(v) === part(x)))); if (!at) throw fail('not-found');
+  const us = at.country_code === 'US', d = JSON.parse((await load(`https://api.open-meteo.com/v1/forecast?latitude=${at.latitude}&longitude=${at.longitude}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto${us ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`, o)).body), r = Math.round, u = us ? '°F' : '°C';
+  return [`${at.name}, ${at.admin1 || at.country}. Now: ${r(d.current.temperature_2m)}${u}, feels like ${r(d.current.apparent_temperature)}, ${SKY(d.current.weather_code)}, wind ${r(d.current.wind_speed_10m)} ${us ? 'mph' : 'km/h'}.`,
+    ...d.daily.time.map((t, i) => `${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date(`${t}T12:00`).toLocaleDateString('en-US', { weekday: 'long' })}: ${wet(d.daily.weather_code[i], d.daily.precipitation_probability_max[i])}, high ${r(d.daily.temperature_2m_max[i])}, low ${r(d.daily.temperature_2m_min[i])}${d.daily.precipitation_probability_max[i] == null ? '' : `, ${d.daily.precipitation_probability_max[i]}% chance of rain or snow`}`)].join('\n');
+}
+const STATES = Object.fromEntries('AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming'.split('|').map(s => [s.slice(0, 2), s.slice(3)]));
+
 /* { url (after redirects), title, text, offers } */
 export async function readPage(url, o = {}) {
   const r = await load(url, o);
@@ -141,12 +166,15 @@ export async function findPrices(product, o = {}) {
   for (const r of await search(`${query} price buy`, 20, o)) { const store = new URL(r.url).hostname.replace(/^www\./, ''); if (!NOT_STORE.test(store) && sameProduct(p, `${r.title} ${r.snippet}`) && (stores.get(store)?.length || 0) < 2) stores.set(store, [...stores.get(store) || [], r]); }
   const found = [], unverified = [];
   await Promise.all([...stores].slice(0, 8).map(async ([store, rs]) => {
+    let late = false, t; const slow = new Promise(ok => { t = setTimeout(() => { late = true; unverified.push({ store, url: rs[0].url, why: 'the page was too slow' }); ok(); }, o.patience || 9000); }); // one slow store does not hold up the rest
+    await Promise.race([slow, (async () => {
     let why = 'no price on the page', url = rs[0].url;
     for (const r of rs) try {
       const page = await readPage(r.url, { ms: 8000, ...o }), good = (page.offers.length ? page.offers : textPrice(page.text)).filter(x => sameProduct(p, `${x.name} ${page.title}`, x.name) && !x.used && x.currency === 'USD').sort((a, b) => b.inStock - a.inStock || a.price - b.price);
-      if (good.length) { const b = good[0]; return found.push({ store, url: page.url, title: page.title || b.name, price: b.price, currency: b.currency, ...(b.shipping != null ? { shipping: b.shipping } : {}), inStock: b.inStock, ...(b.loose ? { loose: true } : {}), from: b.from || good.some(x => x.price !== b.price) }); }
+      if (late) return; if (good.length) { const b = good[0]; return found.push({ store, url: page.url, title: page.title || b.name, price: b.price, currency: b.currency, ...(b.shipping != null ? { shipping: b.shipping } : {}), inStock: b.inStock, ...(b.loose ? { loose: true } : {}), from: b.from || good.some(x => x.price !== b.price) }); }
     } catch (e) { if (o.signal?.aborted) throw e; why = /captcha|refused/.test(e.code) ? 'the store blocks automatic checks' : 'the page did not load'; url = r.url; if (e.code !== 'not-found') break; }
-    unverified.push({ store, url, why });
+    if (!late) unverified.push({ store, url, why });
+    })()]).finally(() => clearTimeout(t));
   }));
   return { query, offers: found.sort((a, b) => b.inStock - a.inStock || a.price + (a.shipping || 0) - b.price - (b.shipping || 0)), unverified };
 }

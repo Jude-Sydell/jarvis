@@ -16,19 +16,23 @@ export class Drafter {
   /* o: { store, save, cfg: () => mail settings, model: () => local model name, name: () => first name, queue: fn => runs it when the brain is free } */
   constructor(o) { Object.assign(this, o); this.store.seen ||= {}; this.store.list ||= []; this.busy = false; }
   /* Drafts on the globe: ready to review in Gmail. */
-  items() { return this.store.list.filter(d => d.status === 'ready').map(d => ({ id: `draft-${d.mail}`, kind: 'draft', title: `Reply to ${d.toName || d.to}`, subject: d.subject, from: d.toName || d.to, at: d.at, detail: d.reply, link: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(this.cfg().user)}#drafts`, mail: d.mail })); }
+  items() { if (!this.cfg()?.user) return []; return this.store.list.filter(d => d.status === 'ready').map(d => ({ id: `draft-${d.mail}`, kind: 'draft', title: `Reply to ${d.toName || d.to}`, subject: d.subject, from: d.toName || d.to, at: d.at, detail: d.reply, link: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(this.cfg().user)}#drafts`, mail: d.mail })); }
   waiting(mailId) { return this.store.list.some(d => d.mail === mailId && d.status === 'ready'); }
   async look(mails) {
-    const cfg = this.cfg(), model = this.model(); if (this.busy || !cfg || !model || !(await localReady(model))) return; this.busy = true; let changed = false;
+    const cfg = this.cfg(), model = this.model(); if (this.busy || !cfg || !model) return; this.busy = true; let changed = false; this.tries ||= new Map();
+    const again = m => { const n = (this.tries.get(m.id) || 0) + 1; this.tries.set(m.id, n); if (n >= 3) this.store.seen[m.id] = Date.now(); }; // a hiccup gets two more goes, then it is left alone
     try {
+      if (!(await localReady(model))) return;
       const fresh = mails.filter(m => m.kind === 'mail' && !this.store.seen[m.id] && m.mid && m.addr && !m.bulk && !AUTO.test(m.addr) && m.score >= 4 && Date.now() - m.at < 3 * DAY);
       for (const m of fresh.slice(0, 3)) {
-        const e = await mailByMid(cfg, m.mid).catch(() => null); if (!e) continue; this.store.seen[m.id] = Date.now(); changed = true; if (e.replied || !e.body) continue;
+        const e = await mailByMid(cfg, m.mid).catch(() => null); if (!e) continue; changed = true; if (e.replied || !e.body) { this.store.seen[m.id] = Date.now(); continue; }
         const r = await this.queue(() => localJSON({ model, system: system(this.name()), schema: SCHEMA, user: `From: ${m.from} <${m.addr}>\nSubject: ${m.title}\nReceived: ${new Date(m.at).toLocaleString('en-US')}\n\n<email>\n${e.body}\n</email>` })).catch(() => null);
-        if (!r?.needs_reply || !String(r.reply || '').trim()) continue;
-        const id = `jarvis-${randomUUID()}@local`; await saveDraft(cfg, { to: m.addr, toName: m.from, subject: m.title, mid: m.mid, refs: e.refs ? `<${e.refs.replace(/[<>]/g, '')}>` : '', body: r.reply.trim(), id });
-        this.store.list.push({ mail: m.id, to: m.addr, toName: m.from, subject: m.title, reply: r.reply.trim(), why: r.why, at: Date.now(), draft: id, status: 'ready' });
+        if (!r) { again(m); continue; }
+        if (!r.needs_reply || !String(r.reply || '').trim()) { this.store.seen[m.id] = Date.now(); continue; }
+        const id = `jarvis-${randomUUID()}@local`; let sure = true; try { await saveDraft(cfg, { to: m.addr, toName: m.from, subject: m.title, mid: m.mid, refs: e.refs ? `<${e.refs.replace(/[<>]/g, '')}>` : '', body: r.reply.trim(), id }); } catch (e) { const there = await draftThere(cfg, id).catch(() => null); if (there === false) { again(m); throw e; } sure = there; } this.store.seen[m.id] = Date.now();
+        this.store.list.push({ mail: m.id, to: m.addr, toName: m.from, subject: m.title, reply: r.reply.trim(), why: r.why, at: Date.now(), draft: id, status: sure ? 'ready' : 'unsure' }); // unsure: the mail server went quiet, so it is looked for again before he says it is there
       }
+      for (const d of [...this.store.list]) if (d.status === 'unsure') { const there = await draftThere(cfg, d.draft).catch(() => null); if (there) d.status = 'ready'; else if (there === false) { this.store.list = this.store.list.filter(x => x !== d); delete this.store.seen[d.mail]; again({ id: d.mail }); } if (there !== null) changed = true; }
       // Once you send or delete a draft, it leaves the globe.
       for (const d of this.store.list) if (d.status === 'ready' && Date.now() - d.at > 6e4) { const there = await draftThere(cfg, d.draft).catch(() => true); if (!there) { d.status = 'gone'; changed = true; } }
       this.store.list = this.store.list.filter(d => d.status === 'ready' || Date.now() - d.at < 30 * DAY); for (const [k, t] of Object.entries(this.store.seen)) if (Date.now() - t > 30 * DAY) delete this.store.seen[k];

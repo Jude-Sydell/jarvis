@@ -50,7 +50,7 @@ export const LOOKS = {
   face: { saira: say('Saira', 'The original lettering'), system: say('System', 'The lettering your Mac and iPhone use'), round: say('Rounded', 'Softer, rounded letters'), mono: say('Typewriter', 'Every letter the same width'), serif: say('Book', 'Letters like a printed page') },
   callme: { 'any short name or title, or "" for nothing': say('What Jarvis calls you', 'The original is sir') },
   pace: { slow: say('Slower', 'Takes more time over each word'), normal: say('Normal', 'The original pace'), quick: say('Quicker', 'A little faster'), fast: say('Fast', 'A quarter faster') },
-  replies: { brief: say('Brief', 'One short sentence where that will do'), normal: say('Normal', 'One to three short sentences'), chatty: say('Chatty', 'More detail and more personality') },
+  replies: { brief: say('Brief', 'One short sentence where that will do'), normal: say('Normal', 'Short for quick things, fuller when you ask him to explain'), chatty: say('Chatty', 'More detail and more personality') },
   hotkey: { '{"key":"Space","mods":["cmd","shift"]}, with at least one of cmd, ctrl or option': say('Shortcut', 'Opens the drop-down tab from any app on the Mac') }
 };
 

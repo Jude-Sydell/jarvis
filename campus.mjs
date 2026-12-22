@@ -55,14 +55,14 @@ export class Campus {
   }
   /* Opens a window for the user to sign in themselves. */
   async signIn() {
-    if (this.signing) return; this.signing = true; this.error = ''; this.changed(); let b;
+    if (this.signing) return; this.signing = true; this.error = ''; this.changed(); let b; const gen = this.gen;
     try {
       await this.busy; b = await launch(this.profile, true, LOGIN, 'Infinite Campus'); const until = Date.now() + 10 * 6e4, host = new URL(SITE).hostname;
       for (;;) {
         await wait(1500); if (b.closed) throw new Error('The sign-in window was closed before you were signed in.'); if (Date.now() > until) throw new Error('Sign-in timed out. Try again.');
         const { targetInfos } = await b.send('Target.getTargets'); if (!targetInfos.some(t => t.type === 'page' && t.url.startsWith(`${SITE}/campus/nav-wrapper/`))) continue;
         const { cookies } = await b.send('Storage.getCookies'), own = cookies.filter(c => { const d = c.domain.replace(/^\./, ''); return (host === d || host.endsWith('.' + d)) && '/campus/resources/portal'.startsWith(c.path.replace(/\/$/, '')); }).map(({ name, value }) => ({ name, value }));
-        try { await this.get(own); } catch (e) { if (e.out) continue; throw e; } this.cookies = own; await this.save(); break;
+        try { await this.get(own); } catch (e) { if (e.out) continue; throw e; } if (gen !== this.gen) return; this.cookies = own; await this.save(); break;
       }
     } catch (e) { this.error = e.message; } finally { await b?.close(); this.signing = false; this.changed(); }
     if (this.on && !this.error) this.refresh(true);

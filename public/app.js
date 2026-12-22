@@ -208,7 +208,7 @@ root.addEventListener('photo', e => {
   put(); addEventListener('keydown', key, true); root.append(v); v.focus({ preventScroll: true });
 });
 root.addEventListener('gone', e => { for (const b of $$('[data-photo]')) if (e.detail.includes(b.dataset.photo)) b.remove(); });
-const tick = () => { const t = new Date().toLocaleTimeString('en-GB'); $('#clock').textContent = globe.look.clock === 'short' ? t.slice(0, 5) : t; $('#clock').dateTime = t; if (globe.clock.text !== t) { globe.clock.text = t; globe.wake(); } }; tick();
+const tick = () => { const t = new Date().toLocaleTimeString('en-GB'), c = $('#clock'), show = globe.look.clock === 'short' ? t.slice(0, 5) : t; if (c.textContent !== show) c.textContent = show; if (c.dateTime !== t) c.dateTime = t; if (globe.clock.text !== t) { globe.clock.text = t; globe.wake(); } }; tick();
 /* Safari can say a font is ready before it has heard of it, so ask until it is really there. Offline without it, the plain one is used. */
 const dress = () => { globe.clock.sample(); globe.under.later(); root.classList.toggle('dotted', !!globe.gl); place(); };
 (async () => { for (let i = 0; i < 60; i++) { const f = await document.fonts.load('40px Michroma', '0').catch(() => []); if (f.length) return dress(); if (i === 12) dress(); await new Promise(r => setTimeout(r, 250)); } })(); setInterval(tick, 250);

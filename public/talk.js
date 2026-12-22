@@ -5,14 +5,14 @@ import { record, speaker, prepare } from './mic.js';
 const $ = (s, r = document) => r.querySelector(s);
 export function talk({ root, globe, call, pull, away, show, cardOpen, hideCard }) {
   const core = $('#core'), chat = $('#chat'), log = $('#log'), form = $('#chat form'), box = $('#say'), hear = $('#hear'), mic = $('#mic'), starters = $('#starters');
-  let leaving = 0, chatting = false, mood = '', held = false, live = null, turn = 0, ending = 0, busy = false, conv = false, auto = false, pause = null, misses = 0, asking = false, next = 0;
+  let sheet = 0, leaving = 0, chatting = false, mood = '', held = false, live = null, turn = 0, ending = 0, busy = false, conv = false, auto = false, pause = null, misses = 0, asking = false, next = 0;
   const setMood = m => { mood = m; globe.mood = m; root.classList.toggle('voice', !!m && !chatting); chat.dataset.mood = m; root.classList.toggle('conv', conv); box.placeholder = conv && m === 'listen' ? 'Listening. Say “that’s all” to finish' : 'Ask Jarvis'; globe.wake(); };
   const tell = t => { t = address(t); hear.textContent = t; hear.classList.toggle('long', t.length > 110); };
 
   /* ---- chat ---- */
   function line(who, text, r = {}) {
     starters.hidden = true; if (who === 'you') for (const x of log.querySelectorAll('.vesper')) x.classList.add('old');
-    const li = document.createElement('li'); li.className = who; if (who === 'vesper') text = address(text); const p = document.createElement('p'); p.textContent = r.lines ? text.replace(/:$/, '.') : text; li.append(p);
+    const li = document.createElement('li'); li.className = who; if (who === 'vesper') text = address(text); const p = document.createElement('p'); li.classList.toggle('long', text.length > 260); p.textContent = r.lines ? text.replace(/:$/, '.') : text; li.append(p);
     if (r.lines?.length) { const ul = document.createElement('ul'); for (const [t, side] of [...(r.rows || r.lines.map(t => [t, ''])), ...(r.more ? [[`And ${r.more} more`, '']] : [])]) { const x = document.createElement('li'), m = document.createElement('span'); x.textContent = t; m.textContent = side; x.append(m); ul.append(x); } li.append(ul); }
     if (r.photos?.length) { const g = document.createElement('div'); g.className = 'photos'; r.photos.forEach((p, n) => { const b = document.createElement('button'), i = document.createElement('img'); b.type = 'button'; b.setAttribute('aria-label', `${p.video ? 'Video' : 'Photo'}, ${new Date(p.at).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })}`); i.alt = ''; i.loading = 'lazy'; i.src = `/api/photo?id=${encodeURIComponent(p.id)}&size=360`; i.onerror = () => (b.closest('.cell') || b).remove(); b.append(i); if (p.video) { const t = document.createElement('span'); t.textContent = `${Math.floor(p.long / 60)}:${String(Math.round(p.long % 60)).padStart(2, '0')}`; b.append(t); } let cell = b; if (r.pick || p.keep) { cell = document.createElement('div'); cell.className = 'cell'; cell.append(b); if (p.keep) { const t = document.createElement('span'); t.className = 'stay'; t.textContent = 'Original'; cell.append(t); } else { const k = document.createElement('button'); k.type = 'button'; k.className = 'hold'; k.textContent = 'Keep'; k.setAttribute('aria-pressed', 'false'); k.onclick = async () => { const on = k.getAttribute('aria-pressed') !== 'true'; k.disabled = true; try { await call('/api/photo', { action: 'keep', id: p.id, on }); k.setAttribute('aria-pressed', on); cell.classList.toggle('kept', on); } finally { k.disabled = false; } }; cell.append(k); } }
       cell.dataset.photo = p.id; b.onclick = () => root.dispatchEvent(new CustomEvent('photo', { detail: { list: [...g.children].map(x => r.photos.find(q => q.id === x.dataset.photo)), n: [...g.children].indexOf(cell) } })); g.append(cell); }); li.append(g); }
@@ -20,18 +20,19 @@ export function talk({ root, globe, call, pull, away, show, cardOpen, hideCard }
     log.append(li); while (log.children.length > 40) log.firstChild.remove(); log.scrollTop = log.scrollHeight; return li;
   }
   function openChat(keep) {
-    if (chatting) return; if (keep !== true) { for (const x of [...log.children]) x.remove(); starters.hidden = false; box.value = ''; call('/api/fresh', {}).catch(() => {}); } // a clean page each time; what was said is kept on the Mac
+    if (chatting) return; if (keep !== true) { sheet++; for (const x of [...log.children]) x.remove(); starters.hidden = false; box.value = ''; call('/api/fresh', {}).catch(() => {}); } // a clean page each time; what was said is kept on the Mac
     hideCard(); chatting = true; clearTimeout(leaving); chat.classList.remove('leaving'); globe.chat = true; globe.open = true; root.classList.remove('voice'); root.classList.add('chatting'); chat.hidden = false; const hr = new Date().getHours(); $('p', starters).textContent = address(`Good ${hr < 12 ? 'morning' : hr < 18 ? 'afternoon' : 'evening'}, sir. What’s up?`); log.scrollTop = log.scrollHeight; if (!matchMedia('(pointer:coarse)').matches) box.focus({ preventScroll: true }); globe.pulse(); }
   function closeChat() { if (!chatting) return; chatting = false; globe.chat = false; globe.open = false; root.classList.remove('chatting'); const had = chat.contains(document.activeElement); chat.classList.add('leaving'); leaving = setTimeout(() => { chat.hidden = true; chat.classList.remove('leaving'); }, 340); quiet(); if (had) core.focus({ preventScroll: true }); globe.wake(); }
   async function send(body, shown, aloud) {
-    if (busy) return; busy = true; if (auto) unhear(); const mine = ++turn; if (shown || body.text) line('you', shown || body.text); setMood('think'); let r;
-    try { r = await call('/api/ask', body); } catch (e) { r = { say: e.message }; conv = false; } finally { busy = false; }
-    if (r.gone) root.dispatchEvent(new CustomEvent('gone', { detail: r.gone })); for (const id of r.kept || []) for (const c of log.querySelectorAll('.cell[data-photo]')) if (c.dataset.photo === id) { c.classList.add('kept'); $('.hold', c)?.setAttribute('aria-pressed', 'true'); } const li = line('vesper', r.say, r); if (r.changed) { globe.pulse(); pull().catch(() => {}); } if (mine !== turn) return; asking = !!r.ask;
+    if (busy) return; busy = true; if (auto) unhear(); const mine = ++turn, on = sheet; if (shown || body.text) line('you', shown || body.text); setMood('think'); let r;
+    try { r = await call('/api/ask', { ...body, aloud: !!aloud }, 180000); } catch (e) { r = { say: e.message }; conv = false; } finally { busy = false; }
+    if (r.gone) root.dispatchEvent(new CustomEvent('gone', { detail: r.gone })); for (const id of r.kept || []) for (const c of log.querySelectorAll('.cell[data-photo]')) if (c.dataset.photo === id) { c.classList.add('kept'); $('.hold', c)?.setAttribute('aria-pressed', 'true'); } if (on !== sheet) { if (r.changed) pull().catch(() => {}); return; } // the chat was closed and a new one started: this answer belongs to the old one
+    const li = line('vesper', r.say, r); if (r.changed) { globe.pulse(); pull().catch(() => {}); } if (mine !== turn) return; asking = !!r.ask;
     if ((r.ask || r.photos) && aloud && !chatting) { openChat(true); } // photos and buttons need somewhere to be pressed; a spoken "yes" works too
     if (r.hands) { if (mood) quiet(); return; } // the drop-down tab takes it from here
     if (aloud || r.speak) await speak(r.speech || [r.say], r.say + (r.lines ? '\n' + r.lines.join('\n') : ''), mine); else setMood('');
     if (r.open === 'look') { closeChat(); if (mood) quiet(); dispatchEvent(new Event('jarvis-look')); return; }
-    if (r.open) { if (mine !== turn && !auto) return; const on = conv && !globe.narrow; clearTimeout(next); closeChat(); await pull().catch(() => {}); show(r.open); if (on) { conv = true; after(++turn); } else if (mood) quiet(); } else if (chatting) r.photos && li.offsetHeight > log.clientHeight - 80 ? (log.scrollTop += li.getBoundingClientRect().top - log.getBoundingClientRect().top - 64) : li.scrollIntoView({ block: 'nearest' });
+    if (r.open) { if (mine !== turn && !auto) return; const on = conv && !globe.narrow; clearTimeout(next); closeChat(); await pull().catch(() => {}); show(r.open); if (on) { conv = true; after(++turn); } else if (mood) quiet(); } else if (chatting) li.offsetHeight > log.clientHeight - 80 ? (log.scrollTop += li.getBoundingClientRect().top - log.getBoundingClientRect().top - 64) : li.scrollIntoView({ block: 'nearest' });
   }
   form.onsubmit = e => { e.preventDefault(); const t = box.value.trim(); if (!t || busy) return; box.value = ''; if (conv) quiet(); if (bye(t, asking)) return closeChat(); send({ text: t }); };
   box.addEventListener('input', () => { if (conv) quiet(); }); // typing takes over from talking
@@ -50,7 +51,7 @@ export function talk({ root, globe, call, pull, away, show, cardOpen, hideCard }
   async function end() { conv = false; hideCard(); if (chatting) closeChat(); const mine = ++turn; const all = ['Later, sir.', 'Catch you later, sir.', 'See you, sir.'], bye1 = all[Math.floor(Math.random() * all.length)]; tell(bye1); const go = visit; visit = false; await speak([bye1], bye1, mine); if (go) { visit = true; leave('minimize'); } if (mine === turn) finish(500); }
   const YES = /^(yes|yeah|yep|yup|sure|ok|okay|actually|uh|um|please|you can|i do|of course|absolutely|definitely|sir|jarvis|[ ,.!])+$/i;
   const noted = s => { if (!auto || !s) return; if (s === 'start') { if (away()) tell('Listening'); } else if (s === 'done') release(); else quiet(); };
-  document.addEventListener('visibilitychange', () => { if (document.hidden && conv) quiet(); }); // never listens out of sight
+  document.addEventListener('visibilitychange', () => { if (document.hidden && (conv || held)) quiet(); }); // never listens out of sight
   /* Signing in to the Mac: the rundown is fetched while the globe forms, and spoken once it has. Locking the Mac cuts it off. */
   async function hello(full) {
     if (held || busy) { visit = true; return leave('settle'); } hideCard(); if (chatting) closeChat(); visit = false; if (mood) await quiet(); visit = true; const mine = ++turn; root.classList.add('booting'); let failed = '';
@@ -60,11 +61,11 @@ export function talk({ root, globe, call, pull, away, show, cardOpen, hideCard }
   }
   let lines = null, locked = false; const lineOf = t => { const p = lines?.get(t); lines?.delete(t); return p || fetchLine(t); };
   const hushed = () => { locked = true; if (mood || conv) quiet(); };
-  async function quiet() { globe.lock = false; clearTimeout(ending); clearTimeout(next); conv = false; leave('settle'); if (auto) unhear(); turn++; const was = mood; hush(); setMood(''); if (was === 'speak') away() ? window.speechSynthesis?.cancel() : call('/api/speak', {}).catch(() => {}); }
+  async function quiet() { globe.lock = false; clearTimeout(ending); clearTimeout(next); conv = false; leave('settle'); if (held) unhear(); turn++; const was = mood; hush(); setMood(''); if (was === 'speak') away() ? window.speechSynthesis?.cancel() : call('/api/speak', {}).catch(() => {}); }
   /* The answer is made a breath at a time, the next while this one plays, so it starts quickly and never waits in the middle. */
   let ac = null, ear = null, playing = null, meter = 0;
   const wake = () => { ac ||= new AudioContext(); if (!ear) { ear = ac.createAnalyser(); ear.fftSize = 1024; ear.connect(ac.destination); } ac.resume().catch(() => {}); };
-  const hush = () => { cancelAnimationFrame(meter); meter = 0; if (aloud) { aloud = null; call('/api/hush', {}).catch(() => {}); } const p = playing; playing = null; if (p) { p.onended = null; try { p.stop(); } catch {} } };
+  const hush = () => { cancelAnimationFrame(meter); meter = 0; if (aloud) { aloud = null; call('/api/hush', {}).catch(() => {}); } const p = playing; playing = null; if (p) { const done = p.onended; p.onended = null; try { p.stop(); } catch {} done?.(); } };
   /* On the Mac the sound comes from the Mac itself, not from this page, so it can never be blocked, left asleep or sent to headphones that are gone. */
   let aloud = null;
   const fetchLine = async text => { if (!away()) { const l = await call('/api/make', { text }); return { ...l, duration: l.seconds }; } const r = await fetch('/api/say', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) }); if (!r.ok) throw new Error('voice'); return ac.decodeAudioData(await r.arrayBuffer()); };

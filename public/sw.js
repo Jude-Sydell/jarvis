@@ -1,5 +1,5 @@
 /* Lets Jarvis open when the Mac cannot be reached. The newest version is used whenever it answers in time. Your updates are never stored here. */
-const SHELL = 'vesper-26', FILES = ['/', '/style.css', '/app.js', '/globe.js', '/look.js', '/looks.css', '/help.js', '/welcome.js', '/clock.js', '/talk.js', '/parse.js', '/speech.js', '/sync.js', '/phone.js', '/alerts.js', '/under.js', '/mic.js', '/tape.js', '/icon.svg', '/icon-180.png', '/icon-512.png', '/app.webmanifest'];
+const SHELL = 'vesper-27', FILES = ['/', '/style.css', '/app.js', '/globe.js', '/look.js', '/looks.css', '/help.js', '/welcome.js', '/clock.js', '/talk.js', '/parse.js', '/speech.js', '/sync.js', '/phone.js', '/alerts.js', '/under.js', '/mic.js', '/tape.js', '/icon.svg', '/icon-180.png', '/icon-512.png', '/app.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n !== SHELL).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

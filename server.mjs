@@ -67,8 +67,8 @@ async function readMac() {
   return l.map(e => ({ id: `mac-${e.eid}-${e.at}`, kind: 'event', title: e.title, at: e.at, end: e.end, allDay: e.allDay, where: e.where, detail: e.detail, link: '', calendar: e.calendar, mac: { eid: e.eid, locked: e.locked, repeats: e.repeats } }));
 }
 async function readEvents() {
-  const [a, b] = await Promise.all([config.mac ? readMac() : [], config.calendar.length ? readFeeds(config.calendar, 'event') : []]), have = new Set(a.map(i => i.title + i.at));
-  return [...a, ...b.filter(i => !have.has(i.title + i.at))];
+  const [m, f] = await Promise.allSettled([config.mac ? readMac() : [], config.calendar.length ? readFeeds(config.calendar, 'event') : []]), bad = m.reason || f.reason; if (bad && (m.reason || !config.mac)) throw bad; // links that fail do not hide the Mac's own calendar
+  const a = m.value, b = f.value || sources.event.items.filter(i => !i.mac), have = new Set(a.map(i => i.title + i.at)), list = [...a, ...b.filter(i => !have.has(i.title + i.at))]; if (bad || b.warn) Object.defineProperty(list, 'warn', { value: bad || b.warn }); return list;
 }
 const portal = new Schoology(DATA); await portal.load();
 const campus = new Campus(DATA, changed); await campus.load(); setInterval(() => campus.refresh(), 6e4).unref();
@@ -84,8 +84,9 @@ function refresh(s, force) {
   if (!s.on() || (!force && (s.busy || Date.now() - s.tried < s.ttl))) return s.busy;
   if (!force && /^Gmail refused/.test(s.error)) return s.busy; // a wrong password stays wrong; asking again and again only worries Google
   const gen = ++s.gen; s.tried = Date.now();
-  return s.busy = s.read().then(i => { if (gen === s.gen) { if (JSON.stringify(i) !== JSON.stringify(s.items)) changed(); s.items = i; s.at = Date.now(); s.error = ''; } },
-    e => { if (gen === s.gen) s.error = e.name === 'TimeoutError' ? 'The source took too long to answer.' : e.message === 'fetch failed' ? 'Could not reach that address.' : e.message; })
+  const why = e => (e.name === 'TimeoutError' ? 'The source took too long to answer.' : e.message === 'fetch failed' ? 'Could not reach that address.' : e.message);
+  return s.busy = s.read().then(i => { if (gen === s.gen) { if (JSON.stringify(i) !== JSON.stringify(s.items)) changed(); s.items = i; s.at = Date.now(); s.error = i.warn ? why(i.warn) : ''; } },
+    e => { if (gen === s.gen) s.error = why(e); })
     .finally(() => { if (gen === s.gen) s.busy = null; });
 }
 /* School: the calendar link and the signed-in pages, merged. Only assignments and tests, minus anything turned in or past. */
@@ -94,13 +95,13 @@ function schoolItems() {
   for (const i of [...(sources.school.on() ? sources.school.items : []), ...(portal.on ? portal.items : [])]) {
     if (!keep(i)) continue; const test = isTestItem(i), wid = workId(i.link), day = new Date(i.at).toDateString(), key = wid || `${i.title.toLowerCase()}|${day}`;
     if (portal.isDone(i) || (test && i.at < Date.now() - 36e5)) continue;
-    const old = seen.get(key) || seen.get(`${i.title.toLowerCase()}|${day}`), item = { detail: '', where: '', link: '', allDay: false, ...old, ...Object.fromEntries(Object.entries(i).filter(([, v]) => v)), kind: 'school', test: isTest(i.title), id: wid ? `work-${wid}` : old?.id || i.id || `school-${key}` };
+    const old = seen.get(key) || seen.get(`${i.title.toLowerCase()}|${day}`), item = { detail: '', where: '', link: '', allDay: false, ...old, ...Object.fromEntries(Object.entries(i).filter(([, v]) => v)), kind: 'school', test: test || !!old?.test, id: wid ? `work-${wid}` : old?.id || i.id || `school-${key}` };
     if (old) for (const [k, v] of seen) if (v === old) seen.delete(k); seen.set(key, item);
   }
   return [...seen.values()];
 }
-async function state(force) {
-  await Promise.all(Object.values(sources).map(s => { const p = refresh(s, force); return s.at && !force ? null : p; }));
+async function state(force, now1) { // now1: whatever is known this moment, waiting for nothing
+  const going = Object.values(sources).map(s => { const p = refresh(s, force && !s.busy); return s.at && !force ? null : p; }); if (!now1) await Promise.all(going);
   portal.refresh(sources.school.items.filter(keep), force); // runs on its own; opening every page takes a while
   campus.refresh(force);
   const now = Date.now(), schoolOn = sources.school.on() || portal.on;
@@ -218,7 +219,7 @@ const reset = k => { const s = sources[k]; Object.assign(s, { items: [], at: 0, 
 const chat = o => new Promise((ok, no) => { const k = spawn(path.join(root, 'mac/jarvis-chat'), [], { stdio: ['pipe', 'pipe', 'ignore'], timeout: 20000 }); let t = ''; k.stdout.on('data', d => { t += d; }); k.on('error', no); k.on('close', c => (c ? no(new Error('chat')) : ok(t.trim().replace(/^["“]|["”]$/g, '')))); k.stdin.on('error', () => {}); k.stdin.end(JSON.stringify(o)); });
 /* The spoken rundown. What is on hand is used if a source is slow to wake up with the Mac. */
 async function briefing(since = 0) {
-  const fresh = state(true).catch(() => state()), s = await Promise.race([fresh, new Promise(r => setTimeout(r, 7000)).then(() => state())]), q = await Promise.race([api['GET /api/quotes']().then(r => r.quotes).catch(() => []), new Promise(r => setTimeout(r, 4000, []))]);
+  const fresh = state(true).catch(() => state(false, true)), s = await Promise.race([fresh, new Promise(r => setTimeout(r, 7000)).then(() => state(false, true))]), q = await Promise.race([api['GET /api/quotes']().then(r => r.quotes).catch(() => []), new Promise(r => setTimeout(r, 4000, []))]);
   return rundown({ items: s.items, quotes: q, sees: brain.sees(), down: [['event', 'calendar'], ['mail', 'email']].filter(([k]) => sources[k].on() && sources[k].error).map(([, n]) => n), since, grades: campus.status() });
 }
 api['POST /api/hello'] = async (_, b, d) => {
@@ -229,7 +230,7 @@ api['POST /api/hello'] = async (_, b, d) => {
 const chats = load('chats.json', { chats: [] }), past = new Past(chats, () => save('chats.json', chats, true));
 memory.facts ||= [];
 const brain = { facts: () => memory.facts, remember: async text => { const f = { id: 'fact-' + randomUUID(), text, at: Date.now() }; memory.facts.push(f); await save('memory.json', memory); return f; }, unremember: async id => { memory.facts = memory.facts.filter(f => f.id !== id); await save('memory.json', memory); },
-  chat, past, claude: new Claude(() => config.brain || 'local:qwen3.5:9b'), mail: { search: q => searchMail(config.mail, q), read: uid => readOneMail(config.mail, uid) }, rundown: () => briefing(), quotes: async () => (await api['GET /api/quotes']()).quotes,
+  chat, past, web, claude: new Claude(() => config.brain || 'local:qwen3.5:9b'), mail: { search: q => searchMail(config.mail, q), read: uid => readOneMail(config.mail, uid) }, rundown: () => briefing(), quotes: async () => (await api['GET /api/quotes']()).quotes,
   voices: VOICES, voice: () => speaker.voice, setVoice: async v => { speaker.voice = config.voice = v; await save('config.json', config); },
   helper, grades: () => campus.status(), gradeAnswer: t => gradeAnswer(t, campus.status()), photosOn: () => !!config.photos, findPhotos, photoDo, findTwins, oldShots, stillTwins: ids => twins.still(ids), items: async () => (await state()).items, macOn: () => config.mac, sees: () => ({ event: !!sources.event.on(), mail: !!sources.mail.on(), school: !!(sources.school.on() || portal.on) }),
   mark: (id, until) => api['POST /api/mark'](null, until ? { id, until } : { id, done: true }), unmark: id => api['POST /api/mark'](null, { id }),
@@ -245,7 +246,7 @@ const setup = new FirstRun({ dir: path.join(DATA, 'voice'), config, save: () => 
 await setup.look(); speaker.waiting = setup.voice.state !== 'ready'; brain.missing = () => setup.line(); setup.run().catch(e => console.error('setup:', e.message));
 api['GET /api/setup'] = () => setup.status(); api['POST /api/setup'] = (_, b) => setup.answer(b); api['POST /api/setup/retry'] = () => setup.retry();
 /* Each device has its own conversation, so a yes on the phone never answers a question asked on the Mac. */
-setTimeout(() => brain.claude.prime(brain).catch(() => {}), 30000).unref(); setInterval(() => brain.claude.prime(brain).catch(() => {}), 10 * 6e4).unref(); // the local brain reads your items before you ask anything
+setTimeout(() => brain.claude.prime(brain).catch(() => {}), 3000).unref(); setInterval(() => brain.claude.prime(brain).catch(() => {}), 10 * 6e4).unref(); // the local brain reads your items before you ask anything
 const draftStore = load('drafts.json', {}), drafts = new Drafter({ store: draftStore, save: () => save('drafts.json', draftStore), cfg: () => config.mail, model: () => brain.claude.local(), name: () => config.name || fullName, queue: fn => brain.claude.side(fn) });
 const draftLook = () => (sources.mail.on() ? drafts.look(sources.mail.items).then(c => c && changed()).catch(e => console.error('drafts:', e.message)) : null); setTimeout(draftLook, 90000).unref(); setInterval(draftLook, 5 * 6e4).unref();
 /* "Hey Jarvis": a small app of its own listens for his name on this Mac and calls /api/wake. Its key stays the same across restarts. */
@@ -309,7 +310,7 @@ for (const e of ['level', 'heard', 'final', 'word', 'spoken']) helper.on(e, tell
 helper.on('calendar', () => config.mac && refresh(sources.event, true));
 Object.assign(api, {
   'POST /api/fresh': (_, b, d) => { vesper(d).fresh(); return { ok: true }; },
-  'POST /api/ask': async (_, b, d) => { if (b.do) return vesper(d).take(String(b.do)); const v = await voiceAsk(b.text); if (v) return v; const r = await vesper(d).ask(b.text); if (r.hands && d === 'mac') tabTalk.start(r.hands); return r; },
+  'POST /api/ask': async (_, b, d) => { if (b.do) return vesper(d).take(String(b.do)); const v = await voiceAsk(b.text); if (v) return v; vesper(d).aloud = !!b.aloud; const r = await vesper(d).ask(b.text); if (r.hands && d === 'mac') tabTalk.start(r.hands); return r; },
   'GET /api/look': () => look(),
   'POST /api/look': async (_, b) => brain.setLook(b),
   'GET /api/looks': () => brain.looks(),

@@ -22,8 +22,8 @@ function convert(system, messages) {
 
 export async function localCreate({ model, system, tools, messages, think = false }) {
   const r = await fetch(`${OLLAMA}/api/chat`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(90000),
-    body: JSON.stringify({ model, stream: false, think, keep_alive: KEEP, messages: convert(system, messages), options: { num_ctx: 16384, temperature: 0.2, num_predict: 350 },
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(120000),
+    body: JSON.stringify({ model, stream: false, think, keep_alive: KEEP, messages: convert(system, messages), options: { num_ctx: 16384, temperature: 0.2, num_predict: 1100 },
       tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) })
   });
   if (!r.ok) throw new Error(`local model: ${r.status} ${(await r.text()).slice(0, 200)}`);
@@ -32,7 +32,7 @@ export async function localCreate({ model, system, tools, messages, think = fals
   const content = [...(m.content?.trim() ? [{ type: 'text', text: m.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim() }] : []),
     ...calls.map((c, n) => ({ type: 'tool_use', id: `call_${Date.now()}_${n}`, name: c.function.name, input: typeof c.function.arguments === 'string' ? JSON.parse(c.function.arguments || '{}') : c.function.arguments || {} }))];
   for (const [n, c] of calls.entries()) content[content.length - calls.length + n].id = c.id || content[content.length - calls.length + n].id; // keep Ollama's own ids, so the conversation reads back exactly as written
-  return { content, stop_reason: calls.length ? 'tool_use' : 'end_turn', raw: m };
+  return { content, stop_reason: calls.length ? 'tool_use' : j.done_reason === 'length' ? 'max_tokens' : 'end_turn', raw: m };
 }
 
 /* Is Ollama up, with this model on disk? Checked at most once a minute. */

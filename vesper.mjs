@@ -64,7 +64,7 @@ export class Jarvis {
   /* app: { items, mark, unmark, capture, edit, forget, quote, watch, refresh, helper, macOn, reloadCalendar } */
   constructor(app) { this.app = app; this.offers = new Map(); this.talk = []; this.pending = ''; this.page = { lines: [] }; this.seen = 0; this.shown = []; this.ctx = null; this.want = null; this.spare = new Set(); }
   /* A cleared screen is a new conversation. The old one stays in the past, where it can be looked up. */
-  fresh() { this.page = { lines: [] }; this.talk = []; this.hist = []; this.ids = this.byId = this.mails = null; this.pending = ''; this.chatting = false; this.notes = null; this.ctx = this.want = this.pics = null; }
+  fresh() { this.page = { lines: [] }; this.talk = []; this.hist = []; this.ids = this.byId = this.mails = null; this.pending = ''; this.chatting = false; this.notes = null; this.convo = null; this.ctx = this.want = this.pics = null; }
   offer(fn) { const id = randomUUID(); this.offers.set(id, { fn, until: Date.now() + 10 * 6e4 }); for (const [k, o] of this.offers) if (o.until < Date.now()) this.offers.delete(k); return id; }
   async take(id) { const o = this.offers.get(id); this.offers.delete(id); if (id === this.pending) this.pending = ''; if (!o || o.until < Date.now()) return { say: 'That one’s timed out, sir. Just ask me again.' }; const r = this.note(await o.fn()); this.outside = r.say; if (this.page.lines.length) this.app.past.add(this.page, 'Jarvis', r.say); return r; }
   note(r) { this.talk.push({ who: 'Jarvis', text: r.say }); this.talk = this.talk.slice(-6); return r; }
@@ -77,7 +77,7 @@ export class Jarvis {
     if (t && !r.quiet) { this.app.past.add(page, 'User', t); this.app.past.add(page, 'Jarvis', [r.say, ...(r.lines || []).slice(0, 5)].join(' ')); } delete r.quiet; return r;
   }
   async reply(text) {
-    text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 400); if (!text) return { say: 'Sorry sir, I missed that.' };
+    const full = String(text || '').trim().slice(0, 6000); text = full.replace(/\s+/g, ' ').slice(0, 400); if (!text) return { say: 'Sorry sir, I missed that.' };
     // "Yes, but keep the third one" must never count as a plain yes.
     if (this.pending && this.pics?.asking === this.pending && /\b(keep|except|but|besides|not|skip|leave|other than|without)\b/i.test(text)) {
       const l = choose(text.replace(/\b(except|but|besides|other than)\b/gi, ' '), this.pics.list);
@@ -108,15 +108,15 @@ export class Jarvis {
     if (/^(ok(ay)? |oh )?(never ?mind|forget it|nothing|nvm)( sir| jarvis| then)?[.!]*$/i.test(text)) return this.note({ say: any('No problem, sir.', 'All good, sir.') });
     // Greetings and the time need no thinking.
     const bare = text.toLowerCase().replace(/[^a-z ]/g, '').trim(), hour = new Date().getHours(), hi = `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}`;
-    if (/\b(notifications?|alerts|alert settings)\b/.test(bare) && !/\b(add|remind|note)\b/.test(bare) && bare.split(' ').length < 9) return this.note({ say: 'Here you go, sir. Notification settings.', open: 'alerts' });
-    if (/\b(rundown|run down|briefing|brief me|debrief|catch me up|fill me in|daily update|full update|what did i miss|whatd i miss|hows my day( looking)?|what does my day look like)\b/.test(bare) && bare.split(' ').length < 10) { const l = await this.app.rundown(); return { say: l.join(' '), speech: l, quiet: true }; }
+    if (/\b(notifications?|alerts|alert settings)\b/.test(bare) && !/\b(add|remind|note)\b/.test(bare) && bare.split(' ').length < 9 && !/^(why|explain)\b|\bwork(s|ing)?\b|^what (is|are) (a |an )?(push )?(notifications?|alerts?)$/.test(bare)) return this.note({ say: 'Here you go, sir. Notification settings.', open: 'alerts' });
+    if (/\b(rundown|run down|briefing|brief me|debrief|catch me up|fill me in|daily update|full update|what did i miss|whatd i miss|hows my day( looking)?|what does my day look like)\b/.test(bare) && bare.split(' ').length < 10 && !/\b(rundown|run down|briefing|brief me|debrief|catch me up|fill me in|full update) (of|on|about) (?!(my|the|this) (day|morning|week|afternoon|evening)|today|everything)/.test(bare)) { const l = await this.app.rundown(); return { say: l.join(' '), speech: l, quiet: true }; }
     if (/^(so )?(who|what) (are|r) (you|u)$|^what(s| is|’s|'s) your name$|^(are you|is this) jarvis$/.test(bare)) return this.note({ say: 'I’m Jarvis, sir. I keep an eye on your schoolwork, calendar, email and stocks, so you don’t have to.' });
     if (/^((hi|hello|hey|yo|sup|good (morning|afternoon|evening))( there)?( vesper| jarvis)?|vesper|jarvis)$/.test(bare)) return this.note({ say: any(`Hey sir. What’s up?`, `${hi}, sir. What do you need?`, 'Hey, good to hear from you, sir. What’s going on?') });
     if (/^(how (are|r) (you|u)( doing| today| doing today)?|hows it going|how is it going|whats up|what is up|sup|wassup)( vesper| jarvis)?$/.test(bare)) return this.note({ say: any('Doing great, sir. How about you?', 'Can’t complain, sir. How’s your day going?', 'All good over here, sir. What about you?') });
     if (/^(thanks?|thank you|cheers|ty)( so much| a lot)?( vesper| jarvis)?$/.test(bare)) return this.note({ say: any('Anytime, sir.', 'You got it, sir.', 'No problem at all.', 'Of course, sir.') });
     if (/^(hey vesper )?(what time is it|whats the time|what is the time|do you know the time|tell me the time)( now| right now)?$/.test(bare)) return this.note({ say: any(`It’s ${time(Date.now())}, sir.`, `${time(Date.now())}, sir.`) });
     if (/^(what|whats|what is|tell me)( the| todays)? (date|day)( is it| is today| today| it is)*( today)?$/.test(bare)) return this.note({ say: `It’s ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}, sir.` });
-    { const r = await this.app.claude?.think(this, text, asked).catch(e => { console.error('claude:', e.message); return null; }); if (r) { this.want = null; this.chatting = false; this.talk.push({ who: 'User', text }); return this.note(r); } }
+    { const r = await this.app.claude?.think(this, full, asked).catch(e => { console.error('claude:', e.message); return null; }); if (r) { this.want = null; this.chatting = false; this.talk.push({ who: 'User', text }); return this.note(r); } }
     if (/\b(change|switch|different|another|new|try|pick|choose)\b.*\bvoices?\b|\bvoices?\b.*\b(change|switch|different)\b/.test(bare) || bare === 'voice') return this.note(this.voices('Sure thing, sir. Tap one to hear it, and I’ll stick with the last one you pick.'));
     if (/^(undo( that| it)?|(put|bring) (it|that) back|(wait )?(no )?take that back|change it back)( please)?( jarvis)?$/.test(bare) && this.offers.has(this.last1)) return this.take(this.last1);
     if (/^((im|i am) )?((doing|feeling) )?((pretty|really|very|so|all) )?(good|great|fine|well|alright|okay|not bad|amazing)( today)?( sir)?( thanks| thank you)?( jarvis)?$/.test(bare) && /how|what about/i.test(this.talk.at(-1)?.text || '')) { this.talk.push({ who: 'User', text }); return this.note({ say: any('Good to hear, sir. Need anything, or just saying hey?', 'Love that, sir. Anything I can do for you?') }); }
@@ -350,6 +350,12 @@ export class Jarvis {
   }
   /* The model's own small talk, with the "sir" put in if it forgot. */
   sir(say) { const t = String(say || '').replace(/[*_#]/g, '').replace(/,? (man|buddy|dude|bro)(?=[,.!?])/gi, '').replace(/\s+/g, ' ').trim().replace(/^(.{60,330}[.!?]) .*$/, (m, a) => (m.length > 340 ? a : m)).slice(0, 400); return !t || /\bsir\b/i.test(t) ? t : t.replace(/^(.*?[^.!?,\s])([.!?])(?=\s|$)/, '$1, sir$2'); }
+
+  /* A real answer from the main brain is kept whole. Only the symbols that look wrong as plain text go, and it still says "sir". */
+  full(say) {
+    const t = String(say || '').replace(/```\w*\n?/g, '').replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2').replace(/(^|\s)\*(\S[^*\n]*\S)\*(?=\W|$)/g, '$1$2').replace(/`([^`\n]+)`/g, '$1').replace(/^#{1,6} +/gm, '').replace(/^\s*[*-] +/gm, '• ').replace(/,? (man|buddy|dude|bro)(?=[,.!?])/gi, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000);
+    return !t || t.length > 700 || /\bsir\b/i.test(t) ? t : t.replace(/^([^\n]*?[^.!?,\s\d])([.!?])(?=\s|$)/, '$1, sir$2');
+  }
 
   /* Read out from the real list, so dates are never made up. */
   async list(text) {

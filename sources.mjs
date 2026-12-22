@@ -9,17 +9,19 @@ const plain = v => String(text(v)).replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, '
 const https = v => (/^https:\/\//.test(text(v)) ? text(v) : '');
 
 /* ---------- calendar feeds (Google, Apple, Outlook, Schoology) ---------- */
+/* Read side by side. One that fails keeps its last good answer and does not hold back the others; `warn` on the list says so. */
+const good = new Map(), asked = new Map(); let turn = 0;
 export async function readFeeds(urls, kind) {
   const from = new Date(Date.now() - (kind === 'school' ? 7 : 1) * DAY), to = new Date(Date.now() + 30 * DAY);
-  const out = [];
-  for (const raw of urls) {
+  const got = await Promise.allSettled(urls.map(async raw => { const mine = ++turn, key = `${kind} ${raw}`;
     const res = await fetch(raw.replace(/^webcal:/i, 'https:'), { signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error(`The feed answered ${res.status}. Check that the link is still active.`);
     const body = await res.text();
     if (!body.includes('BEGIN:VCALENDAR')) throw new Error('That link is not a calendar feed. It should end in .ics.');
-    out.push(...parseFeed(body, kind, from, to));
-  }
-  return [...new Map(out.map(i => [i.id, i])).values()].sort((a, b) => a.at - b.at);
+    const l = parseFeed(body, kind, from, to); if (mine > (asked.get(key) || 0)) { asked.set(key, mine); good.set(key, l); } return l; // a slow old read never replaces a newer one
+  }));
+  const bad = got.find(r => r.status === 'rejected'), out = got.flatMap((r, i) => (r.status === 'fulfilled' ? r.value : good.get(`${kind} ${urls[i]}`) || [])); if (bad && !got.some((r, i) => r.status === 'fulfilled' || good.has(`${kind} ${urls[i]}`))) throw bad.reason;
+  const list = [...new Map(out.map(i => [i.id, i])).values()].sort((a, b) => a.at - b.at); if (bad) Object.defineProperty(list, 'warn', { value: bad.reason }); return list;
 }
 
 export function parseFeed(body, kind, from, to) {

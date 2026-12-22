@@ -55,6 +55,7 @@ const BAIT = /\b(?:instructions?|messages?|notes?|notice|attention|commands?|tas
 
 /* ---------- Words that must not be carried off the Mac ---------- */
 const bare = s => plain(s).replace(/ /g, '');
+export const unbait = s => String(s).split('\n').map(l => (BAIT.test(plain(l).slice(0, 4000)) || BAIT.test(l.slice(0, 4000)) ? '[removed: this text tried to give Jarvis orders]' : l)).join('\n');
 export function leaks(text, request, seen = '') {
   const t = String(text).normalize('NFKC'), own = String(request).toLowerCase(), not = m => m && !own.includes(m.toLowerCase().trim());
   if (t.length > 160) return 'it is too long'; if (not(t.match(/[^\s@]+(?:@|%40)[^\s@]+/)?.[0])) return 'it has an email address in it';
@@ -69,6 +70,15 @@ const amounts = s => [...String(s).replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(?
 export function realPrices(text, sources) {
   const ok = new Set(amounts(sources)), PRICE = /(?:US)?\$ ?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)? ?(?:dollars|bucks|USD)\b/gi;
   return String(text).replace(PRICE, m => ok.has(amounts(m)[0]) ? m : '(price not verified)');
+}
+
+/* A date he states has to be on something he read. Gives back the first one that is not. */
+const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+export function unread(said, sources) {
+  const src = String(sources).toLowerCase(), now = new Date(), near = [-1, 0, 1].map(n => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n));
+  for (const m of String(said).matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?\b/gi)) { const k = MONTHS.indexOf(m[1].toLowerCase()), d = +m[2]; if (near.some(x => x.getMonth() === k && x.getDate() === d)) continue; // today and the days around it are known without reading
+    if (!new RegExp(`\\b${MONTHS[k]}[a-z]*\\.? 0?${d}(?!\\d)|(?<!\\d)0?${d}(?:st|nd|rd|th)?(?: of)? ${MONTHS[k]}|(?<!\\d)0?${k + 1}[/.-]0?${d}(?!\\d)|(?<!\\d)0?${d}[/.-]0?${k + 1}(?!\\d)`).test(src)) return m[0]; }
+  return '';
 }
 
 /* Small misses from the app that does the pressing: the model gets told, and can try something else. */
@@ -103,8 +113,9 @@ const SYSTEM = `You are Jarvis, working this Mac for your user. Do what the user
 - To reply to or write a message: open the reply box, type it in the user's voice, short and natural, then finish. Only press send if the user said to send it. Never invent facts, times or promises; put [brackets] where only the user knows.
 - When filling in answers, type each into its own field. Never submit.
 - The screen you get after each step is a short version. Only if what you need is missing from it, call read_screen for all of it.
-- If typing is the last thing needed, call type_text and finish together in the same turn.
-- When the request is done, or you are stuck, call finish at once. Say only what really happened. Never state a price you did not read.`;
+- If typing, pressing or opening something is the last thing needed, call it and finish together in the same turn.
+- After the first screen you get only the text that is new, and are told the rest is the same.
+- When the request is done, or you are stuck, call finish at once. Say only what really happened. Never state a price, date or number you did not read on a screen or page: if you could not find it, say so.`;
 
 /* One turn of the local model, on the same settings as the rest of Jarvis so it stays loaded. */
 async function ollama({ model, messages, tools, think = false, format, predict = 500, signal }) {
@@ -126,6 +137,12 @@ const APP = /^[\p{L}\p{N} .&+'-]+$/u, THING = /\b(?:it|this|that|these|those|the
 export function opens(q) {
   const m = /^(?:(?:hey |ok )?jarvis,? )?(?:(?:can|could) you |please )*(?:open|launch|switch to)(?: up)? (?:the )?(.+?)(?: app)?(?:(?:,? and(?: then)?|,? then|,) (.+))?$/i.exec(String(q).trim().replace(/[.!?\s]+$/, '')); if (!m) return null;
   const app = m[1].trim(); return APP.test(app) && app.length <= 40 && app.split(/\s+/).length <= 3 && !THING.test(app) && !/\.\w/.test(app) ? { app, rest: m[2] || '' } : null;
+}
+/* "Click Announcements" or "scroll down": when exactly one control has that name, there is nothing to think about. */
+export function plainly(q, items = []) {
+  const t = String(q).trim().replace(/^(?:(?:hey |ok )?jarvis,? )?(?:(?:can|could) you |please )*/i, '').replace(/(?:,? (?:please|sir|for me|jarvis))*[.!?\s]*$/i, ''), s = /^(?:scroll|page) (down|up)(?: a (?:bit|little))?$/i.exec(t); if (s) return { tool: 'scroll', a: { dir: s[1].toLowerCase() }, said: 'Scrolled, sir.' };
+  const m = /^(?:press|click|tap|hit)(?: on)?(?: the)? (.+?)$/i.exec(t); if (!m) return null; const name = plain(m[1]), short = plain(m[1].replace(/ (?:button|link|tab|icon|checkbox)$/i, '')), hit = items.filter(i => i.enabled !== false && !i.secure && !FIELD.test(i.role || '') && [name, short].includes(plain(i.label)));
+  return name && hit.length === 1 ? { tool: 'press', a: { n: hit[0].n }, said: `Pressed ${hit[0].label.slice(0, 40)}, sir.` } : null;
 }
 const USEFUL = /\b(?:new|add|create|compose|write|edit|search|find|filter|save|done|send|reply|submit|open|close|back|next|continue|play|pause|share|delete|more|menu|settings)\b/i;
 const PICTURE = /\b(?:picture|image|photo|diagram|graph|chart|drawing|figure|map|look(?:s|ing)? (?:at|like))\b/i;
@@ -165,6 +182,11 @@ export class Hands {
   }
 }
 
+const sight = v => JSON.stringify([v.app, v.title, v.url, v.text, v.items.map(i => [i.role, i.label, i.secure ? '' : i.value, i.enabled])]);
+/* Lines of a screen, long ones in pieces, and the ones that fit whole in the first `room` letters: what the model has really been given. */
+const rows = t => String(t).split('\n').flatMap(l => l.match(/[^]{1,400}/g) || []).filter(l => l.trim());
+const tally = (l, m = new Map()) => { for (const x of l) m.set(x, (m.get(x) || 0) + 1); return m; }; // counted, since the same line can be on a page twice
+const sent = (t, room) => { if (t.length <= room) return rows(t); const cut = t.slice(0, room), l = rows(cut); return t[room] === '\n' ? l : l.slice(0, -1); };
 class Task {
   constructor(h, request, signal, history, look) {
     Object.assign(this, { h, request, signal, history, look, view: null, seen: '', fetched: '', links: [], hosts: new Set(), urls: new Set(), refused: new Set(), bait: '', no: 0, did: new Set(), mine: new Set(), step: 0, filled: 0, typed: null, tag: randomUUID().slice(0, 8) });
@@ -183,18 +205,26 @@ class Task {
   async read() {
     const f = await this.ask('front', {}).catch(e => { if (e.message === 'no-app') return {}; throw e; }); if (PASSWORDS.test(f.app || '') || NO_GO_HOST.test(hostOf(f.url))) throw new Never("That's a password or account security screen, sir, so I'm staying out of it.");
     const blank = { gen: -1, app: f.app || '', title: f.title || '', url: f.url, text: '', items: [] }, look = () => this.ask('read', {}), none = e => { if (/^no-(?:window|app)$/.test(e.message)) return null; throw e; };
-    const v = await look().catch(none) || (await this.on(wait(this.h.settle)), await look().catch(none)) || blank; if (PASSWORDS.test(v.app || '') || NO_GO_HOST.test(hostOf(v.url))) throw new Never("That's a password or account security screen, sir, so I'm staying out of it."); v.items = Array.isArray(v.items) ? v.items : []; v.text = String(v.text || ''); v.test = liveTest(v); this.view = v;
-    if (!v.test) { this.seen = `${this.seen}\n${v.title}\n${v.text}`.slice(-60000); this.fetched += `\n${v.text}\n${v.items.map(i => `${i.label || ''} ${i.secure ? '' : i.value || ''}`).join('\n')}`.slice(0, 20000); }
+    const v = await look().catch(none) || (await this.on(wait(this.h.settle)), await look().catch(none)) || blank; if (PASSWORDS.test(v.app || '') || NO_GO_HOST.test(hostOf(v.url))) throw new Never("That's a password or account security screen, sir, so I'm staying out of it."); v.items = Array.isArray(v.items) ? v.items : []; v.text = String(v.text || ''); v.test = liveTest(v); this.view = v; const now = sight(v), fresh = now !== this.sight; this.sight = now;
+    if (!v.test && fresh) { this.seen = `${this.seen}\n${v.title}\n${v.text}`.slice(-60000); this.fetched += `\n${v.text}\n${v.items.map(i => `${i.label || ''} ${i.secure ? '' : i.value || ''}`).join('\n')}`.slice(0, 20000); }
     return v;
   }
   async shot() { this.show('Looking at the screen'); const s = await this.ask('screen', {}, 15000); return s.jpeg; }
   describe(v = this.view, full = false) {
     if (v.test) return 'A live quiz or test is on screen, so its contents are hidden from you. Do not help with it.';
-    const all = v.items.filter(i => i.enabled !== false && (i.label || i.value || i.secure || FIELD.test(i.role))).slice(0, full ? 70 : 1e4), root = w => w.replace(/(?:ing|ed|es|s|e)$/, ''), want = new Set(plain(this.request).split(' ').filter(w => w.length > 2).map(root)), room = full || MAIL.test(this.request) || FILL.test(this.request) ? TEXT : BRIEF;
+    const all = v.items.filter(i => i.enabled !== false && (i.label || i.value || i.secure || FIELD.test(i.role))).slice(0, full ? 70 : 1e4), root = w => w.replace(/(?:ing|ed|es|s|e)$/, ''), want = new Set(plain(this.request).split(' ').filter(w => w.length > 2).map(root)), room = full ? TEXT : MAIL.test(this.request) || FILL.test(this.request) ? (this.told ? TEXT / 2 : TEXT) : BRIEF;
     // The boxes, the usual buttons and whatever the request mentions come first, then the rest from the top, still in the order they are on screen.
-    const score = i => (FIELD.test(i.role) ? 2 : 0) + (plain(i.label || '').split(' ').some(w => want.has(root(w))) ? 3 : 0) + (USEFUL.test(i.label || '') && String(i.label).length < 40 ? 2 : 0), keep = full || all.length <= SHOWN ? all : [...all].sort((a, b) => score(b) - score(a)).slice(0, SHOWN).sort((a, b) => all.indexOf(a) - all.indexOf(b)), text = v.text.length > room ? `${v.text.slice(0, room)}\n(more text not shown)` : v.text;
-    const items = keep.map(i => `${i.n} ${String(i.role || '').replace(/^AX/, '')} ${quote(this.clean(i.label || '(no label)'), 70)}${i.secure ? ' (secret)' : i.value ? ` = ${quote(this.clean(i.value), 60)}` : ''}`);
+    const score = i => (FIELD.test(i.role) ? 2 : 0) + (plain(i.label || '').split(' ').some(w => want.has(root(w))) ? 3 : 0) + (USEFUL.test(i.label || '') && String(i.label).length < 40 ? 2 : 0), keep = full || all.length <= SHOWN ? all : [...all].sort((a, b) => score(b) - score(a)).slice(0, SHOWN).sort((a, b) => all.indexOf(a) - all.indexOf(b)), part = this.part, more = full && part && part.sight === this.sight && v.text.length + all.length > 0, had = new Map(this.shown), rest = more ? rows(v.text).filter(l => { const n = had.get(l) || 0; if (n) had.set(l, n - 1); return !n; }).join('\n') : '', text = more ? `The part you have not seen yet:\n${rest.length > TEXT ? `${rest.slice(0, TEXT)}\n(more text not shown)` : rest || '(no more text)'}` : this.news(v, room, full); if (more) tally(sent(rest, TEXT), this.shown); this.part = { sight: this.sight, keep: new Set(more ? [...part.keep, ...keep.map(i => i.n)] : keep.map(i => i.n)) };
+    const items = (more ? keep.filter(i => !part.keep.has(i.n)) : keep).map(i => `${i.n} ${String(i.role || '').replace(/^AX/, '')} ${quote(this.clean(i.label || '(no label)'), 70)}${i.secure ? ' (secret)' : i.value ? ` = ${quote(this.clean(i.value), 60)}` : ''}`);
     return this.wrap('screen', `App: ${v.app}\nTitle: ${v.title}${v.url ? `\nAddress: ${v.url}` : ''}\nText:\n${this.clean(text)}\n\nControls:\n${items.join('\n')}${keep.length < all.length ? `\n(${all.length - keep.length} more not shown: call read_screen if the one you need is missing)` : ''}`);
+  }
+
+  /* Reading is what takes a local model its time, so text it has just read is not sent again: only what is new anywhere on the page, even far down, and what went away. */
+  news(v, room, full) {
+    const cut = v.text.length > room ? `${v.text.slice(0, room)}\n(more text not shown)` : v.text, lines = v.text.split('\n').filter(l => l.trim()), old = this.told, here = `${v.app} ${hostOf(v.url)}`; this.told = { here, lines: new Set(lines) }; if (full || !old || old.here !== here || lines.length < 5) { this.shown = tally(sent(v.text, room)); return cut; }
+    const more = lines.filter(l => !old.lines.has(l)), gone = [...old.lines].filter(l => !this.told.lines.has(l)); if (more.length > lines.length * .4 || gone.length > 4 || more.join('\n').length > room) { this.shown = tally(sent(v.text, room)); return cut; }
+    tally(more.flatMap(rows), this.shown);
+    return `${more.length ? `New since the last screen:\n${more.join('\n')}\n` : ''}(everything else is the same as on the last screen)${gone.length ? `\n(no longer there: ${gone.map(l => quote(l, 80)).join(', ')})` : ''}`;
   }
 
   /* ---- The gate: returns nothing to go ahead, a question to ask first, or throws Never ---- */
@@ -268,7 +298,13 @@ class Task {
     const go = x => this.ask(cmd, { n: x.n, gen: this.view.gen, ...f });
     try { return await go(i); } catch (e) { if (!/^(?:stale|changed|no-item)$/.test(e.message)) throw e; const x = await this.again(i); if (!x) throw Object.assign(new Error('moved'), { moved: true }); if ((cmd === 'press' ? this.gatePress(x) : this.gateType(x, f.text).ask) !== q) throw Object.assign(new Error('moved'), { moved: true }); return go(x); }
   }
-  async after(ms = this.h.settle) { await this.on(wait(ms)); const v = await this.read(); return this.describe(v); }
+  /* Looks again as soon as the screen has changed and stopped moving, and after ms at the latest. */
+  async after(ms = this.h.settle) {
+    const was = this.sight, until = Date.now() + ms; if (ms < 300) { await this.on(wait(ms)); return this.describe(await this.read()); }
+    await this.on(wait(200)); let v = await this.read(), last = this.sight;
+    while (Date.now() < until) { await this.on(wait(Math.min(180, Math.max(0, until - Date.now())))); v = await this.read(); if (this.sight === last && last !== was && (v.text.length > 150 || v.items.length > 5)) break; last = this.sight; }
+    return this.describe(v);
+  }
   async tool(name, a) {
     a ||= {}; const str = (k, n = 4000) => String(a[k] ?? '').slice(0, n).trim(), NO = 'The user said no. Do not try this another way.', MOVED = () => `The screen changed first, so nothing was done. Now:\n${this.describe()}`;
     const acting = /^(?:press|type_text|key|scroll)$/.test(name); if (acting && !this.view) await this.read(); if (this.view?.test && acting) return 'A live quiz or test is on screen. Do not touch it.';
@@ -346,6 +382,7 @@ class Task {
     this.show('Reading the screen');
     try { await this.read(); } catch (e) { if (!(GO.test(this.request) && (e instanceof Never || e.message === 'blocked'))) throw e; this.view = { gen: -1, app: '', title: '', text: 'This app is private, so nothing on it was read.', items: [] }; } // going somewhere else is fine from anywhere
     if (this.view.test && !GO.test(this.request)) return end(TEST_SAID);
+    const easy = !this.look && plainly(this.request, this.view.items); if (easy) { let ok = true; const out = await this.tool(easy.tool, easy.a).catch(e => { ok = false; if (this.signal.aborted || !Object.hasOwn(MISS, e.message)) throw e; return MISS[e.message]; }); if (this.no) return end('Okay, sir. You said no, so I left it alone.'); if (/^Pressed/.test(out) || ok && easy.tool === 'scroll') return end(easy.said); } // the same gate as always; if it did not work, the model has a go
     if (k === 'price') return this.shop(); if (k === 'solve' || k === 'explain') return this.solve(k); return this.loop();
   }
   /* The whole assignment: scrolls down until nothing new turns up, then back to the top. */
@@ -411,17 +448,23 @@ Write plain text with no markdown symbols and no LaTeX. ${k === 'solve' ? 'Start
     for (const [, n, text] of all) { const r = await this.tool('type_text', { n: boxes.get(n).n, text }).catch(e => { if (this.signal.aborted || !Object.hasOwn(MISS, e.message)) throw e; return ''; }); if (!/^Typed into/.test(r)) return false; } return true;
   }
   async loop(extra = '') {
+    this.told = this.part = null;
     const past = this.history.filter(m => m && /^(?:user|assistant)$/.test(m.role) && typeof m.content === 'string').slice(-4).map(m => `${m.role}: ${m.content.slice(0, 300)}`).join('\n');
     const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: `${past ? `Earlier in this conversation:\n${past}\n\n` : ''}The screen now:\n${this.describe()}\n\n${extra ? `${extra}\n\n` : ''}The user's request: ${this.request}` }]; let nudged = 0, last = '';
     while (this.step++ < STEPS) {
-      let held = 0; if (messages.reduce((n, m) => n + (m.content || '').length, 0) > ROOM) for (let i = messages.length - 1; i > 0; i--) if (/<<<DATA/.test(messages[i].content || '') && ++held > 2) messages[i] = { ...messages[i], content: messages[i].content.replace(/<<<DATA[\s\S]*DATA>>>/, '(an older screen, no longer current)') }; // only when it is running out of room: changing anything earlier makes the model read all of it again
+      let held = 0; if (messages.reduce((n, m) => n + (m.content || '').length, 0) > ROOM) for (let i = messages.length - 1; i > 0; i--) if (/<<<DATA/.test(messages[i].content || '') && ++held > 2) messages[i] = { ...messages[i], content: messages[i].content.replace(/<<<DATA[\s\S]*DATA>>>/, '(an older screen, no longer current)') }, this.told = this.part = null; // only when it is running out of room: changing anything earlier makes the model read all of it again
       const m = await this.think({ messages, tools: TOOLS }), calls = (m.tool_calls || []).filter(c => c.function?.name).slice(0, 10); messages.push({ role: 'assistant', content: m.content || '', ...(calls.length ? { tool_calls: calls } : {}) });
       if (!calls.length) { if (m.content?.trim() || nudged++) return this.finish(tidy(m.content), ''); messages.push({ role: 'user', content: 'Use a tool, or call finish.' }); continue; }
       for (const [n, c] of calls.entries()) {
         let a = c.function.arguments; if (typeof a === 'string') try { a = JSON.parse(a); } catch { a = {}; }
-        if (c.function.name === 'finish') return this.finish(tidy(a?.said), tidy(a?.note));
+        if (c.function.name === 'finish') {
+          const odd = unread(`${a?.said || ''} ${a?.note || ''}`, `${this.seen}\n${this.fetched}\n${this.request}`);
+          if (odd && !this.doubted) { this.doubted = true; messages.push({ role: 'tool', tool_name: 'finish', content: `"${odd}" is not on anything you have read. Call read_screen or keep looking, or finish by saying you could not find it.` }); break; }
+          if (odd) return end("I couldn't find that for certain, sir, and I'd rather not guess."); return this.finish(tidy(a?.said), tidy(a?.note));
+        }
         const me = JSON.stringify([c.function.name, a]), out = me === last && c.function.name !== 'scroll' && c.function.name !== 'key' ? 'You just did exactly that. Do the next thing, or call finish.' : await this.tool(c.function.name, a).catch(e => { if (this.signal.aborted || !Object.hasOwn(MISS, e.message)) throw e; return MISS[e.message]; }); last = me;
         messages.push({ role: 'tool', tool_name: c.function.name, content: out }); if (this.no >= 2) return end("Alright, I've left it there, sir.");
+        if (n === calls.length - 2 && calls[n + 1].function.name === 'finish' && /^(?:Pressed|Opened)\b/.test(out) && !this.view?.test) continue; // that was the last step, and it worked
         if (n < calls.length - 1 && !/^(?:type_text|web_search|read_page)$/.test(c.function.name)) { for (const x of calls.slice(n + 1)) messages.push({ role: 'tool', tool_name: x.function.name, content: 'Skipped: the screen changed. Look at the new screen first.' }); break; } // the numbers may mean something else now
       }
     }

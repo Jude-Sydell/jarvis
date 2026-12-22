@@ -53,7 +53,7 @@ export function rundown({ items, quotes = [], sees = {}, down = [], now = Date.n
   const stocks = quotes.filter(q => !/-USD$/.test(q.symbol) && Number.isFinite(q.pct)); if (stocks.length) {
     const live = stocks.some(q => q.open), when = live ? 'so far today' : Math.max(...stocks.map(q => q.time)) >= mid(now) ? 'today' : 'at the last close', move = v => (Math.abs(v) < .05 ? 'flat' : `${v > 0 ? 'up' : 'down'} ${Math.abs(v).toFixed(1)} percent`);
     const fund = stocks.find(q => /^(SPY|VOO|IVV)$/.test(q.symbol)), own = stocks.filter(q => !/^(SPY|VOO|IVV|QQQ|DIA)$/.test(q.symbol)).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct))[0];
-    const a = fund && `the S&P 500 ${live ? 'is' : 'finished'} ${move(fund.pct)} ${when}`, b = own && `${a ? 'your biggest mover is ' : ''}${firm(own.name) || own.symbol}${a ? ',' : ' is'} ${move(own.pct)}${a ? '' : ' ' + when}`; out.push(cap([a, b].filter(Boolean).join(', and ')) + '.');
+    const a = fund && `the S&P 500 ${live ? 'is' : 'finished'} ${move(fund.pct)} ${when}`, b = own && `${a ? 'your biggest mover is ' : ''}${firm(own.name) || own.symbol}${a ? ',' : ' is'} ${move(own.pct)}${a ? '' : ' ' + when}`; if (a || b) out.push(cap([a, b].filter(Boolean).join(', and ')) + '.');
   }
   out.push('That’s everything, sir.'); return out;
 }

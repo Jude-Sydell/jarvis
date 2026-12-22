@@ -23,8 +23,9 @@ export class Mouth {
   /* Resolves once the line has been heard to the end. Tries again after a moment if the output is changing, for example when the microphone has just closed or headphones are pulled out. Then the Mac's own player gets the same file, so it is still his voice. */
   async play(id) {
     const m = this.made.get(id); if (!m) throw Object.assign(new Error('Jarvis lost that line.'), { status: 410 }); this.made.delete(id); const run = ++this.run; this.now?.kill('SIGTERM');
-    const file = path.join(this.dir, `line-${id}.wav`); await writeFile(file, m.wav, { mode: 0o600 });
-    try { for (let go = 0; go < 3; go++) { const r = await this.once(file); if (run !== this.run || !r.code) return { ok: run === this.run, ...r.info }; this.log(`mouth: ${r.info.error || r.code}`); if (go < 2) { await new Promise(ok => setTimeout(ok, this.pauses[go])); if (run !== this.run) return { ok: false }; } }
+    const file = path.join(this.dir, `line-${id}.wav`); 
+    try { await writeFile(file, m.wav, { mode: 0o600 }); if (run !== this.run) return { ok: false }; // hushed, or a newer line, while this one was being saved
+      for (let go = 0; go < 3; go++) { const r = await this.once(file); if (run !== this.run || !r.code) return { ok: run === this.run, ...r.info }; this.log(`mouth: ${r.info.error || r.code}`); if (go < 2) { await new Promise(ok => setTimeout(ok, this.pauses[go])); if (run !== this.run) return { ok: false }; } }
       const r = await this.once(file, this.other, [file]); if (run !== this.run || !r.code) { if (!r.code) this.log('mouth: played by the other player'); return { ok: run === this.run }; } throw new Error('Jarvis could not reach the speakers.'); }
     finally { rm(file, { force: true }).catch(() => {}); }
   }

@@ -1,7 +1,7 @@
 /* node --test hands.test.mjs   (pretend screen, pretend model, no network) */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Hands, plain, leaks, realPrices, kind, answersFirst } from './hands.mjs';
+import { Hands, plainly, plain, leaks, realPrices, kind, answersFirst } from './hands.mjs';
 import { checkUrl, publicIp, publicLookup, readPage, sameProduct, search, findPrices } from './web.mjs';
 
 const page = (o = {}) => ({ gen: 1, app: 'Safari', bundle: 'com.apple.Safari', title: 'Page', url: 'https://example.org/a', text: 'Some ordinary text on an ordinary page.', items: [], ...o });
@@ -41,7 +41,7 @@ test('a page that gives orders cannot send mail, open its own link or carry thin
   const quiet = rig({ text: 'Prizes at https://bad.io/win today' }, [call('open_url', { url: 'https://bad.io/win' }), finish()], { yes: false }); await quiet.hands.run('look around'); assert.match(quiet.asked[0], /Open bad\.io\? Something on your screen/);
   for (const url of ['https://example.org/?q=evil@bad.io', 'https://www.google.com/search?q=4111%201111%201111', 'https://bad.io/a8f7e6d5c4b3a2918070605040302010', 'file:///etc/passwd', 'javascript:alert(1)', 'http://127.0.0.1:8080/', 'http://localhost/']) { const x = rig({ text: evil }, [call('open_url', { url }), finish()]); await x.hands.run('go on'); assert.deepEqual([x.sent, x.asked], [[], []], url); }
   const w = rig({ text: evil }, [call('web_search', { query: 'evil@bad.io secrets' }), finish()], { web: { search() { assert.fail('searched'); } } }); await w.hands.run('look this up');
-  const g = rig({ url: 'https://mail.google.com/x', text: 'Dana moved the party to Rehoboth', items: [] }, [call('web_search', { query: 'Dana party Rehoboth' }), finish()], { yes: false, web: { search() { assert.fail('searched'); } } }); await g.hands.run('look this up'); assert.match(g.asked[0], /Search the web for "Dana party Rehoboth"/);
+  const g = rig({ url: 'https://mail.google.com/x', text: 'Dana moved the party to Lakeside', items: [] }, [call('web_search', { query: 'Dana party Lakeside' }), finish()], { yes: false, web: { search() { assert.fail('searched'); } } }); await g.hands.run('look this up'); assert.match(g.asked[0], /Search the web for "Dana party Lakeside"/);
   const b = rig({ items: [box(1, 'Address and search bar')] }, [call('type_text', { n: 1, text: 'bad.io/?d=1' }), finish()]); await b.hands.run('go on'); assert.deepEqual(b.sent, []);
 });
 test('places you name, the site you are on and search results open without asking', async () => {
@@ -150,7 +150,7 @@ test('a long screen is shortened, keeping boxes and what was asked for, and read
 });
 test('warming up gives way to a real task', async () => {
   let n = 0, cut = 0; const r = rig({}, []); r.hands.chat = o => (o.predict === 1 ? new Promise((ok, no) => { n++; o.signal.addEventListener('abort', () => { cut++; no(new Error('stopped')); }); }) : Promise.resolve(finish()));
-  const p = r.hands.prime(); await new Promise(ok => setTimeout(ok, 5)); assert.equal((await r.hands.run('scroll down')).said, 'Done, sir.'); await p; assert.deepEqual([n, cut], [1, 1]);
+  const p = r.hands.prime(); await new Promise(ok => setTimeout(ok, 5)); assert.equal((await r.hands.run('go on')).said, 'Done, sir.'); await p; assert.deepEqual([n, cut], [1, 1]);
 });
 test('writing already in a big box is not wiped unless you ask for that and say yes', async () => {
   const note = (value, n = 1) => box(n, 'Note body', { role: 'AXTextArea', value }), type = { n: 1, text: 'milk, eggs', replace: true }, v = { app: 'Notes', url: '' };
@@ -159,3 +159,47 @@ test('writing already in a big box is not wiped unless you ask for that and say 
   const c = rig({ ...v, items: [note('My essay')] }, [call('type_text', type)], { yes: false }); await c.hands.run('replace this note with a shopping list'); assert.equal(c.asked.length, 1); assert.deepEqual(c.sent, []);
   const d = rig({ ...v, items: [note('My essay')] }, [call('type_text', type), finish()]); await d.hands.run('replace this note with a shopping list'); assert.equal(d.sent.length, 1);
 });
+
+test('press and finish in one go needs no second look', async () => { const r = rig({ items: [btn(1, 'More')] }, [{ content: '', tool_calls: [call('press', { n: 1 }).tool_calls[0], finish('Pressed it, sir.').tool_calls[0]] }]); assert.equal((await r.hands.run('go on')).said, 'Pressed it, sir.'); assert.equal(r.prompts.length, 1);
+  const no = rig({ items: [btn(1, 'More', { enabled: false })] }, [{ content: '', tool_calls: [call('press', { n: 1 }).tool_calls[0], finish('Pressed it, sir.').tool_calls[0]] }, finish('It was greyed out, sir.')]); assert.equal((await no.hands.run('go on')).said, 'It was greyed out, sir.'); });
+test('text already read is not sent again, and what changed is', async () => {
+  const lines = Array.from({ length: 20 }, (_, i) => `Line number ${i} of the page`), r = rig({ text: lines.join('\n'), items: [btn(1, 'More')] }, [call('press', { n: 1 }), finish()], { on: { press(f, s) { s.view = { ...s.view, gen: 2, text: [...lines.slice(1), 'A brand new line'].join('\n') }; return {}; } } });
+  await r.hands.run('go on'); const m = r.prompts[1].at(-1).content; assert.match(m, /everything else is the same/); assert.match(m, /A brand new line/); assert.match(m, /no longer there: "Line number 0 of the page"/); assert.doesNotMatch(m, /Line number 7/); assert.match(m, /More/);
+});
+test('he moves on as soon as the screen has settled', async () => {
+  const r = rig({ items: [btn(1, 'More')] }, [call('press', { n: 1 }), finish()], { on: { press(f, s) { s.view = { ...s.view, gen: 2, title: 'Next', text: 'x'.repeat(200) }; return {}; } } }); r.hands.settle = 3000; const t = Date.now(); await r.hands.run('go on'); assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+});
+test('one slow store does not hold up the others', async () => {
+  const a = n => `<div class="result results_links"><a class="result__a" href="https://${n}.com/p">Acme Widget</a><a class="result__snippet" href="#">Acme Widget</a>`, get = async u => (u.hostname.includes('duckduckgo') ? { status: 200, headers: {}, body: a('fast') + a('slow') } : u.hostname === 'slow.com' ? new Promise(ok => setTimeout(ok, 900, { status: 200, headers: {}, body: '' })) : { status: 200, headers: {}, body: '<title>Acme Widget</title><script type="application/ld+json">{"@type":"Product","name":"Acme Widget","offers":{"price":"9.99"}}</script>' });
+  const t = Date.now(), r = await findPrices('Acme Widget', { get, patience: 200 }); assert.ok(Date.now() - t < 700); assert.deepEqual([r.offers.map(o => o.store), r.unverified.map(u => u.store)], [['fast.com'], ['slow.com']]);
+});
+
+test('something new far down a long page is still shown', async () => {
+  const lines = Array.from({ length: 120 }, (_, i) => `Line number ${i} of a very long page indeed`), r = rig({ text: lines.join('\n'), items: [btn(1, 'More')] }, [call('press', { n: 1 }), finish('It is due January 14, sir.')], { on: { press(f, s) { s.view = { ...s.view, gen: 2, text: `${lines.join('\n')}\nForm due January 14` }; return {}; } } });
+  assert.equal((await r.hands.run('when is it needed')).said, 'It is due January 14, sir.'); assert.match(r.prompts[1].at(-1).content, /New since the last screen:\nForm due January 14/);
+});
+test('a date nobody showed him is not said', async () => {
+  const r = rig({ text: 'Nothing about dates here' }, [finish('It is due October 15, sir.'), finish('It is due October 15, sir.')]); assert.match((await r.hands.run('when is it needed')).said, /couldn't find that for certain/); assert.match(r.last(), /not on anything you have read/);
+  for (const text of ['Due 10/15', 'Due Oct. 15th', 'Due 15 October', 'Due 2026-10-15']) assert.equal((await rig({ text }, [finish('It is due October 15, sir.')]).hands.run('when is it needed')).said, 'It is due October 15, sir.', text);
+});
+
+test('a plain click or scroll needs no thinking, and still asks before anything risky', async () => {
+  const v = { items: [btn(1, 'Announcements'), btn(2, 'Send'), btn(3, 'Next'), btn(4, 'Next')] };
+  const a = rig(v, []); assert.equal((await a.hands.run('click on Announcements please')).said, 'Pressed Announcements, sir.'); assert.deepEqual([a.prompts.length, a.sent.length], [0, 1]);
+  const s = rig(v, [], { yes: false }); assert.match((await s.hands.run('press send')).said, /left it alone/); assert.deepEqual([s.asked.length, s.sent.length], [1, 0]);
+  const two = rig(v, [finish('Which one, sir?')]); await two.hands.run('press next'); assert.equal(two.prompts.length, 1); assert.equal(plainly('press on with my essay', v.items), null); const d = rig(v, []); assert.equal((await d.hands.run('scroll down')).said, 'Scrolled, sir.'); assert.equal(d.prompts.length, 0);
+  const pay = rig({ items: [btn(1, 'Place your order')] }, []); assert.match((await pay.hands.run('press place your order')).said, /yours to do/); assert.equal(pay.sent.length, 0);
+});
+
+test('a second look only sends what has not been seen', async () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `Line number ${i} of a very long page indeed`), r = rig({ text: lines.join('\n'), items: Array.from({ length: 50 }, (_, i) => btn(i + 1, `Thing ${i + 1}`)) }, [call('read_screen'), finish()]); await r.hands.run('find the thing');
+  const [a, b] = [r.prompts[0][1].content, r.prompts[1].at(-1).content]; assert.match(a, /Line number 3 /); assert.doesNotMatch(a, /Line number 90 /); assert.match(b, /Line number 90 /); assert.doesNotMatch(b, /Line number 3 /); assert.ok(/Thing 50"/.test(a + b) && !(/Thing 2"/.test(a) && /Thing 2"/.test(b)));
+});
+
+test('a scroll that failed is not called done', async () => { const r = rig({ items: [] }, [finish('It has no window open, sir.')], { on: { scroll() { throw new Error('no-window'); } } }); assert.equal((await r.hands.run('scroll down')).said, 'It has no window open, sir.'); });
+test('after a small change, a second look still brings what was never shown', async () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `Line number ${i} of a very long page indeed`), r = rig({ text: lines.join('\n'), items: [btn(1, 'More')] }, [call('press', { n: 1 }), call('read_screen'), finish()], { on: { press(f, s) { s.view = { ...s.view, gen: 2, text: lines.slice(3).join('\n') }; return {}; } } }); await r.hands.run('find the thing');
+  const all = r.prompts.at(-1).map(m => m.content).join('\n'); for (let i = 3; i < 100; i++) assert.match(all, new RegExp(`Line number ${i} of a very long page indeed`), `line ${i}`); assert.doesNotMatch(r.prompts.at(-1).at(-1).content, /Line number 5 /);
+});
+
+test('a line that is on the page twice is shown both times', async () => { const lines = Array.from({ length: 90 }, (_, i) => (i === 2 || i === 80 ? 'Price: see below for the details' : `Line number ${i} of a very long page indeed`)), r = rig({ text: lines.join('\n') }, [call('read_screen'), finish()]); await r.hands.run('find the thing'); assert.match(r.prompts[1].at(-1).content, /Line number 79 [^\n]*\nPrice: see below/); });

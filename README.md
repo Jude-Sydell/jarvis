@@ -131,7 +131,7 @@ Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead,
 ## Privacy
 
 - Your data stays in the data folder on your Mac, `~/Library/Application Support/Jarvis/data`: settings, chats, memory, sign-ins and the voice files. Only your Mac account can open it. It is never part of this repository.
-- The AI, the voice and the voice check run on your Mac. After the downloads, Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices) and, from the drop-down tab, to search the web when you ask. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
+- The AI, the voice and the voice check run on your Mac. After the downloads, Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices) and to look up things that change. For news, scores, prices and the like he sends a few search words, taken from what you asked, to DuckDuckGo and reads the pages it finds. For a forecast he sends the name of the town to Open-Meteo. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
 - The phone link is off until you set it up, and is protected by your password.
 
 ## Troubleshooting

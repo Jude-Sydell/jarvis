@@ -79,7 +79,7 @@ export class Schoology {
 
   /* Opens a window for the user to sign in themselves, then keeps only Schoology's own cookies. */
   async signIn() {
-    if (this.signing) return; this.signing = true; this.error = ''; let b;
+    if (this.signing) return; this.signing = true; this.error = ''; let b; const gen = this.gen ||= 0;
     try {
       await this.busy; b = await launch(this.profile, true, BASE + '/home'); const until = Date.now() + 10 * 6e4; let ok = 0;
       while (ok < 2) {
@@ -87,11 +87,12 @@ export class Schoology {
         const { targetInfos } = await b.send('Target.getTargets'); ok = targetInfos.some(t => t.type === 'page' && inside(t.url)) ? ok + 1 : 0;
       }
       const host = new URL(BASE).hostname, { cookies } = await b.send('Storage.getCookies');
+      if (gen !== this.gen) return; // signed out while the window was still open
       this.cookies = cookies.filter(c => { const d = c.domain.replace(/^\./, ''); return host === d || host.endsWith('.' + d); }); await this.save();
     } catch (e) { this.error = e.message; } finally { await b?.close(); this.signing = false; }
     if (this.on && !this.error) this.refresh([], true);
   }
-  async signOut() { await this.busy; this.cookies = null; this.work = {}; this.items = []; this.at = this.tried = 0; this.error = ''; this.checked = this.unknown = 0; await rm(this.file, { force: true }); await rm(this.profile, { recursive: true, force: true }); }
+  async signOut() { this.gen = (this.gen || 0) + 1; await this.busy; this.cookies = null; this.work = {}; this.items = []; this.at = this.tried = 0; this.error = ''; this.checked = this.unknown = 0; await rm(this.file, { force: true }); await rm(this.profile, { recursive: true, force: true }); }
 
   /* feed: assignments already known from the calendar link, so their pages are checked too. */
   refresh(feed, force) {
