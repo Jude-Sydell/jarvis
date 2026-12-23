@@ -8,7 +8,7 @@ Everything runs on your own Mac: the AI, the voice and your data. No account, no
 
 - **Your day at a glance.** School assignments and tests (Schoology), grades (Infinite Campus), Google Calendar or any calendar link, Gmail, and a stock watchlist, all on one globe.
 - **Talks back.** A natural British voice made on your Mac. Ask "what's due this week?", "add study time tomorrow at 4", "move my haircut to Friday".
-- **Works on your screen.** Press **⌘⇧Space** in any app and a small tab drops down. "Do this homework", "find this cheaper", "explain this", "reply to this email". He asks with a button before anything is sent, submitted, posted or deleted, never pays for anything or types passwords, and won't answer a live quiz or test.
+- **Works on your screen.** Press **⌘⇧Space** in any app and a small tab drops down. "Find this cheaper", "summarize this page", "explain this", "reply to this email". He asks with a button before anything is sent, submitted, posted or deleted, never pays for anything or types passwords, and won't answer a live quiz or test.
 - **Pilot mode.** Say **"Hey Jarvis, take over"** (or press **⌘⇧Return**) and he takes the mouse and keyboard and works through what you tell him, listening for the next thing as he goes.
 - **Knows your voice.** Teach him your voice once and "Hey Jarvis" only wakes him for you, not the TV.
 - **Drafts email replies.** Important email that clearly needs an answer gets a draft in your Gmail Drafts. He never sends.
