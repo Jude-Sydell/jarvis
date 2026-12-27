@@ -315,7 +315,7 @@ for (const e of ['level', 'heard', 'final', 'word', 'spoken']) helper.on(e, tell
 helper.on('calendar', () => config.mac && refresh(sources.event, true));
 Object.assign(api, {
   'POST /api/fresh': (_, b, d) => { vesper(d).fresh(); return { ok: true }; },
-  'POST /api/ask': async (_, b, d) => { if (b.do) return vesper(d).take(String(b.do)); const text = dropName(b.text, look().phrase), v = await voiceAsk(text); if (v) return v; vesper(d).aloud = !!b.aloud; const r = await vesper(d).ask(text); if (r.hands && d === 'mac') tabTalk.start(r.hands); return r; },
+  'POST /api/ask': async (_, b, d) => { if (b.do) return vesper(d).take(String(b.do)); const text = dropName(b.text, look().phrase), v = await voiceAsk(text); if (v) return v; vesper(d).outLoud = !!b.aloud; const r = await vesper(d).ask(text); if (r.hands && d === 'mac') tabTalk.start(r.hands); return r; },
   'GET /api/look': () => look(),
   'POST /api/look': async (_, b) => brain.setLook(b),
   'GET /api/looks': () => brain.looks(),

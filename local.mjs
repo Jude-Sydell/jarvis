@@ -35,16 +35,16 @@ export async function localCreate({ model, system, tools, messages, think = fals
   return { content, stop_reason: calls.length ? 'tool_use' : j.done_reason === 'length' ? 'max_tokens' : 'end_turn', raw: m };
 }
 
-/* Is Ollama up, with this model on disk? Checked at most once a minute. */
+/* Is Ollama up, with this model on disk? A yes holds for a minute. A no is asked again after a few seconds, because a busy Mac can be slow to answer. */
 let seen = { at: 0, ok: false, model: '' };
 export async function localReady(model) {
-  if (Date.now() - seen.at < 6e4 && seen.model === model) return seen.ok;
-  const was = seen; let ok = false; try { const r = await fetch(`${OLLAMA}/api/tags`, { signal: AbortSignal.timeout(1500) }); ok = r.ok && (await r.json()).models?.some(m => m.name === model || m.model === model); } catch {}
+  if (Date.now() - seen.at < (seen.ok ? 6e4 : 3000) && seen.model === model) return seen.ok;
+  const was = seen; let ok = false; try { const r = await fetch(`${OLLAMA}/api/tags`, { signal: AbortSignal.timeout(6000) }); ok = r.ok && (await r.json()).models?.some(m => m.name === model || m.model === model); } catch {}
   if (seen === was) seen = { at: Date.now(), ok, model }; return seen.ok && seen.model === model; // unless it arrived while we were asking
 }
 /* The download just finished: no waiting for the next check. */
 export const localLanded = model => { seen = { at: Date.now(), ok: true, model }; };
-export const localUp = model => { if (Date.now() - seen.at > 6e4 || seen.model !== model) localReady(model); return seen.ok && seen.model === model; };
+export const localUp = model => { if (Date.now() - seen.at > (seen.ok ? 6e4 : 3000) || seen.model !== model) localReady(model); return seen.ok && seen.model === model; };
 /* Loads the model ahead of time, so the first question after a quiet spell is not slow. */
 export const warm = model => fetch(`${OLLAMA}/api/chat`, { method: 'POST', body: JSON.stringify({ model, messages: [], keep_alive: KEEP }) }).catch(() => {});
 /* A single answer in a fixed JSON shape, for background jobs like drafting email replies. */

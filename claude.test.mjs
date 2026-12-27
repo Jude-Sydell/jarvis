@@ -36,3 +36,34 @@ test('questions about how things work do not open settings or the rundown', asyn
 
 test('even three words out of an email stay on this Mac', () => { assert.ok(carries('acme merger secret', 'look it up', 'The Acme merger secret is out')); assert.equal(carries('what is the latest price', 'look it up', 'what is the latest price of the thing')
   , ''); assert.equal(carries('acme merger', 'look up the acme merger', 'The Acme merger secret'), ''); });
+/* Things that went wrong when the model was slow, still arriving, or no calendar was connected. The pretend Ollama is a small local server. */
+const ollama = async answer => { const { createServer } = await import('node:http'), s = createServer(answer); await new Promise(ok => s.listen(0, '127.0.0.1', ok)); return s; };
+const apart = async (s, code) => { const { execFile } = await import('node:child_process'); return new Promise((ok, no) => execFile(process.execPath, ['--input-type=module', '-e', code], { cwd: import.meta.dirname, env: { ...process.env, JARVIS_OLLAMA: `http://127.0.0.1:${s.address().port}` }, timeout: 20000 }, (e, o, x) => (e ? no(new Error(x || e.message)) : ok(o.trim())))).finally(() => { s.close(); s.closeAllConnections(); }); };
+const TAGS = JSON.stringify({ models: [{ name: 'm' }] });
+test('nothing the server notes on a conversation hides one of his own functions', async () => {
+  const { readFile } = await import('node:fs/promises'), set = [...(await readFile(new URL('server.mjs', import.meta.url), 'utf8')).matchAll(/(?:vesper\([^)]*\)|\bj)\.(\w+) = /g)].map(m => m[1]); assert.ok(set.length > 1, `only ${set}`); for (const n of set) assert.ok(!(n in Jarvis.prototype), n);
+});
+test('he is told when his answer will be heard, not read', async () => { for (const [on, want] of [[true, /hear this read out loud/], [false, /typing and will read this/]]) { const r = rig([says('Paris, sir.')]); r.j.outLoud = on; await r.j.ask('what is the capital of france'); assert.match(r.prompts[0].at(-1).content, want); } });
+test('without the AI he still says what is due and what is on the calendar', async () => {
+  const at = Date.now() + 2 * 36e5, j = new Jarvis({ items: async () => [{ id: 'o', kind: 'event', own: true, title: 'Dentist', at }, { id: 's', kind: 'school', title: 'Essay', at }], sees: () => ({ event: true, school: true, mail: true }), facts: () => [], replies: () => 'normal', onMac: true, macOn: () => false, photosOn: () => false, past: { add() {}, find: () => [], lists: () => false } });
+  const { readFile } = await import('node:fs/promises'); j[/vesper\(d\)\.(\w+) = !!b\.aloud/.exec(await readFile(new URL('server.mjs', import.meta.url), 'utf8'))[1]] = true; // set just as the server sets it
+  assert.match(JSON.stringify(await j.ask('what is on my calendar this week')), /Dentist/); assert.match(JSON.stringify(await j.ask("what's due this week")), /Essay/);
+});
+test('a question asked while he reads his instructions waits its turn', async () => {
+  let now = 0, most = 0, chats = 0; const s = await ollama(async (q, a) => { if (q.url === '/api/tags') return a.end(TAGS); now++; chats++; most = Math.max(most, now); for await (const _ of q); await new Promise(ok => setTimeout(ok, 60)); now--; a.end(JSON.stringify({ message: { role: 'assistant', content: 'Paris, sir.' }, done_reason: 'stop' })); });
+  const out = await apart(s, `import { Claude } from './claude.mjs'; import { Jarvis } from './vesper.mjs'; const c = new Claude(() => 'local:m'), app = { items: async () => [], facts: () => [], sees: () => ({}), photosOn: () => false, replies: () => '', onMac: false, macOn: () => false, past: { add() {}, find: () => [], lists: () => false }, claude: c };
+    c.prime(app); console.log((await new Jarvis(app).ask('what is the capital of france')).say);`);
+  assert.match(out, /Paris/); assert.equal(most, 1); assert.equal(chats, 2);
+});
+test('a slow answer from Ollama still counts, and one failed answer does not hide the model for a minute', async () => {
+  const flaky = () => { let n = 0; return ollama((q, a) => (++n === 1 ? a.destroy() : setTimeout(() => a.end(TAGS), 2000))); }, rest = ms => `await new Promise(ok => setTimeout(ok, ${ms}));`;
+  const [ready, up, slow] = await Promise.all([
+    apart(await flaky(), `import { localReady } from './local.mjs'; const a = await localReady('m'); ${rest(3100)} console.log(a, await localReady('m'));`),
+    apart(await flaky(), `import { localReady, localUp } from './local.mjs'; const a = await localReady('m'); ${rest(3100)} localUp('m'); ${rest(2600)} console.log(a, localUp('m'));`),
+    apart(await ollama((q, a) => setTimeout(() => a.end(TAGS), 2000)), `import { localReady } from './local.mjs'; console.log(await localReady('m'));`)]);
+  assert.deepEqual({ ready, up, slow }, { ready: 'false true', up: 'false true', slow: 'true' });
+});
+test('events he keeps himself are answered from, even with no calendar connected', async () => {
+  const items = async () => [{ id: 'own-1', kind: 'event', own: true, title: 'Haircut', at: Date.now() + 9e7 }], ask = async event => { const r = rig([says('A haircut, sir.')], { items, sees: () => ({ event, mail: false, school: false }) }); await r.j.ask('what is on my calendar this week'); return JSON.stringify(r.prompts[0]); };
+  const none = await ask(false), linked = await ask(true); assert.match(none, /calendar event kept in Jarvis, \\"Haircut/); assert.doesNotMatch(none, /read-only/); assert.match(none, /answer from the events kept in Jarvis/); assert.doesNotMatch(linked, /answer from the events kept in Jarvis/);
+});
