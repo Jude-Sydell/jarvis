@@ -181,7 +181,7 @@ Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead,
 - **Schoology asks for a new password:** see [School sites](#school-sites). You don't have to change it.
 - **An update didn't work:** he goes back to the version you had and tries again the next day. The reason is in `~/Library/Application Support/Jarvis/data/update.log`. Pasting the install line again also works.
 - **No voice:** check the Mac isn't muted. If his own voice isn't ready, the Mac's built-in British voice fills in.
-- **Slow answers:** close other heavy apps. The AI needs about 8 GB of memory.
+- **Slow answers:** close other heavy apps. The AI needs about 8 GB of memory. The first answer after about a day without Jarvis can take half a minute, because he reads his instructions again. To avoid doing that every time, the AI keeps a copy of what it has read in `~/Library/Caches/ollama`. That can grow to a few GB, and copies not used for a day are cleared.
 - **Logs:** `open "$HOME/Library/Application Support/Jarvis/data/vesper.log"`
 - **Restart:** `launchctl kickstart -k gui/$(id -u)/local.vesper.dashboard`
 

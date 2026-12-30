@@ -3,7 +3,7 @@
    If Claude cannot be reached (no sign-in, no internet), Jarvis falls back to his older built-in rules. */
 import Anthropic from '@anthropic-ai/sdk';
 import { tidying } from './photos.mjs';
-import { localCreate, localReady, localUp } from './local.mjs';
+import { localCreate, localReady, localUp, readAhead } from './local.mjs';
 import { lookHelp } from './lookhelp.mjs';
 import { leaks, unbait, opens } from './hands.mjs';
 
@@ -110,8 +110,13 @@ export function carries(q, said, read) {
   return odd.length ? 'it has details from their email in it' : '';
 }
 
+/* How every conversation with the local model starts. */
+const opening = items => [{ role: 'user', content: `Your items:\n${[...items.values()].join('\n') || 'none'}` }, { role: 'assistant', content: 'Got it.' }];
+/* How many lines of the list are new, different or gone. */
+const moved = (was, now) => [...now].filter(([k, v]) => was.get(k) !== v).length + [...was.keys()].filter(k => !now.has(k)).length;
+
 export class Claude {
-  constructor(model = () => 'claude-opus-5-5') { this.model = model; this.client = null; this.off = 0; }
+  constructor(model = () => 'claude-opus-5-5') { this.model = model; this.client = null; this.off = 0; this.settle = 35000; }
   /* Signed in (with `ant auth login` or ANTHROPIC_API_KEY) and not recently refused. */
   local() { const m = this.model(); return m.startsWith('local:') ? m.slice(6) : ''; }
   ready() { const l = this.local(); if (l) return localUp(l); if (Date.now() < this.off) return false; try { this.client ||= new Anthropic({ maxRetries: 1, timeout: 45000 }); return true; } catch { this.off = Date.now() + 10 * 6e4; return false; } }
@@ -134,7 +139,7 @@ export class Claude {
   async list(app) { const items = (await app.items()).filter(i => i.at == null || i.kind === 'mail' || i.at > Date.now() - 14 * DAY).sort((a, b) => (a.at ?? 9e15) - (b.at ?? 9e15)).slice(0, 80); return new Map([...(app.facts?.() || []).map(f => ({ ...f, kind: 'fact' })), ...items].map(i => [this.idOf(i), this.line(i)])); }
 
   /* One at a time: a model on this Mac keeps a single running conversation, and two requests at once would tangle it. */
-  think(j, text, pending) { const go = this.queue = (this.queue || Promise.resolve()).catch(() => {}).then(() => this.think1(j, text, pending)); return go; }
+  think(j, text, pending) { const go = this.queue = (this.queue || Promise.resolve()).catch(() => {}).then(() => { this.asked = Date.now(); return this.think1(j, text, pending); }).finally(() => { this.asked = Date.now(); }); return go; }
 
   /* One request, start to finish. j is that device's Jarvis, whose own code does every action. Returns null to hand over to the old rules.
      On this Mac the model keeps one conversation that only ever grows, because it can only skip re-reading what came before when
@@ -160,7 +165,7 @@ export class Claude {
         if (changed.length + gone.length > 25 || JSON.stringify(t).length > 30000) t = this.thread = [];
         else update = `${changed.length ? `Updated items:\n${changed.map(x => x[1]).join('\n')}\n` : ''}${gone.length ? `No longer listed: ${gone.join(', ')}\n` : ''}`;
       }
-      if (!t.length) { t.push({ role: 'user', content: `Your items:\n${[...now.values()].join('\n') || 'none'}` }, { role: 'assistant', content: 'Got it.' }); this.base = { t: [...t], lines: now }; }
+      if (!t.length) { t.push(...opening(now)); this.base = { t: [...t], lines: now }; }
       // Started afresh in the middle of a conversation (after pilot work, or when it got long): what was just said comes along, so "that" still means something.
       const before = t.convo !== j.convo && j.hist.length ? `Earlier in this conversation:\n${j.hist.slice(-6).map(m => (m.role === 'user' ? m.content : `You said: ${m.content}`)).map(s => short(s, 500)).join('\n')}\n\n` : ''; t.convo = j.convo;
       this.lines = now; t.push({ role: 'user', content: `${update}${before}${head}${nudge1 ? `\n${nudge1.trim()}` : ''}\n\nThey said: ${text}` }); messages = t;
@@ -202,9 +207,17 @@ export class Claude {
   }
   /* Background work for the same model (drafting replies) waits its turn, then the running conversation is started fresh. */
   side(fn) { const go = this.queue = (this.queue || Promise.resolve()).catch(() => {}).then(async () => { try { return await fn(); } finally { this.thread = []; } }); clearTimeout(this.later); go.catch(() => {}).then(() => { clearTimeout(this.later); this.later = setTimeout(() => this.app && !this.hold?.() && this.prime(this.app).catch(() => {}), 6000); this.later.unref?.(); }); return go; } // once, after the last step, not between steps
-  /* The local model starts its running conversation ahead of time, so the first question of the day is quick too. */
+  /* The local model reads ahead while nobody is waiting: first the instructions, which never change, then your items on top, half a minute later so that
+     both points get saved. Done again now and then, which takes no time if nothing was lost. It never keeps the model loaded longer than your last question does. */
   prime(app) { this.app = app; const go = this.queue = (this.queue || Promise.resolve()).catch(() => {}).then(() => this.prime1(app)); return go; }
-  async prime1(app) { const l = this.local(); if (!l || this.thread?.length || !(await localReady(l))) return; const now = await this.list(app); this.thread = [{ role: 'user', content: `Your items:\n${[...now.values()].join('\n') || 'none'}` }]; this.lines = now; try { const r = await this.create(this.thread); this.thread.push({ role: 'assistant', content: r.content, raw: r.raw }); this.base = { t: [...this.thread], lines: now }; } catch { this.thread = []; } }
+  async prime1(app) {
+    const l = this.local(), now = Date.now(), talking = now - (this.asked || 0) < 2 * 6e4; this.born ||= now; if (!l || this.hold?.() || (talking && this.thread?.length)) return;
+    const since = now - Math.max(this.born, this.asked || 0); if (since > 4 * H && now - (this.readAt || 0) < 20 * H) return; if (!(await localReady(l))) return;
+    const read = messages => readAhead({ model: l, system: SYSTEM, tools: TOOLS, messages, keep: Math.max(300, Math.round((4 * H - since) / 1000)) });
+    if (!talking && now - (this.readAt || 0) > 9 * 6e4) { await read([]); this.readAt = Date.now(); clearTimeout(this.next); this.next = setTimeout(() => this.prime(app).catch(() => {}), this.settle); this.next.unref?.(); return; }
+    const items = await this.list(app); if (!this.base || moved(this.base.lines, items) > 12) this.base = { t: opening(items), lines: items }; // each saved point is about 270 MB on disk, so a few changes are told to him with the next question instead
+    await read(this.base.t); if (!(this.thread?.length > 2)) { this.thread = [...this.base.t]; this.lines = this.base.lines; }
+  }
   /* A Jarvis reply's extras (buttons, rows, photos, a question) go on screen; its words go back to Claude. */
   take(ui, r) {
     if (!r) return 'Nothing happened.';

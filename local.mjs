@@ -20,14 +20,26 @@ function convert(system, messages) {
   return out;
 }
 
+const toolList = tools => tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+/* Has the model read the start of a request before anyone asks. It can only pick up from a point it saved, and it saves where a request ends,
+   so what it is sent ends exactly there. Ollama is asked how it would write the request out (nothing is guessed), and that text is cut at a marker.
+   After 30 quiet seconds Ollama also keeps the point on disk, which is what survives when the Mac runs short of memory. */
+const MARK = 'zqjarvismark';
+export async function readAhead({ model, system, tools, messages = [], keep = KEEP }) {
+  const post = async (path, b) => { const r = await fetch(`${OLLAMA}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(120000), body: JSON.stringify({ model, stream: false, keep_alive: keep, options: { num_ctx: 16384, temperature: 0.2, num_predict: 1 }, ...b }) }); if (!r.ok) throw new Error(`local model: ${r.status}`); return r.json(); };
+  const text = (await post('/api/chat', { think: false, messages: convert(system, [...messages, { role: 'user', content: MARK }]), tools: toolList(tools), _debug_render_only: true }))._debug_info?.rendered_template || '', at = text.lastIndexOf(MARK);
+  if (at < 1) return false; // an Ollama that can't show it has just read the whole request instead, which helps a little too
+  const j = await post('/api/generate', { prompt: text.slice(0, at), raw: true }); if (process.env.JARVIS_TIMING) console.error(`[ahead] ${j.prompt_eval_count} words, ${j.prompt_eval_cached_count || 0} already read, ${j.total_duration / 1e6 | 0}ms`); return true;
+}
+
 export async function localCreate({ model, system, tools, messages, think = false }) {
   const r = await fetch(`${OLLAMA}/api/chat`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(120000),
     body: JSON.stringify({ model, stream: false, think, keep_alive: KEEP, messages: convert(system, messages), options: { num_ctx: 16384, temperature: 0.2, num_predict: 1100 },
-      tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) })
+      tools: toolList(tools) })
   });
   if (!r.ok) throw new Error(`local model: ${r.status} ${(await r.text()).slice(0, 200)}`);
-  const j = await r.json(); if (process.env.JARVIS_TIMING) console.error(`[local] prompt ${j.prompt_eval_count} in ${j.prompt_eval_duration / 1e6 | 0}ms, wrote ${j.eval_count} in ${j.eval_duration / 1e6 | 0}ms, load ${j.load_duration / 1e6 | 0}ms`);
+  const j = await r.json(); if (process.env.JARVIS_TIMING) console.error(`[local] prompt ${j.prompt_eval_count} (${j.prompt_eval_cached_count || 0} already read) in ${j.prompt_eval_duration / 1e6 | 0}ms, wrote ${j.eval_count} in ${j.eval_duration / 1e6 | 0}ms, load ${j.load_duration / 1e6 | 0}ms`);
   const m = j.message || {}, calls = (m.tool_calls || []).filter(c => c.function?.name);
   const content = [...(m.content?.trim() ? [{ type: 'text', text: m.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim() }] : []),
     ...calls.map((c, n) => ({ type: 'tool_use', id: `call_${Date.now()}_${n}`, name: c.function.name, input: typeof c.function.arguments === 'string' ? JSON.parse(c.function.arguments || '{}') : c.function.arguments || {} }))];
