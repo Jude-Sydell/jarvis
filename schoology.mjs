@@ -1,15 +1,17 @@
 /* Schoology, read through the user's own sign-in.
-   They sign in once in a separate Chrome window. After that a hidden Chrome opens the home page, the calendar and each
+   They sign in once in a separate browser window. After that a hidden one opens the home page, the calendar and each
    assignment page, and reads what is there. It only loads pages: it never clicks, types or submits, and never opens tests. */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { SCHOOL } from './school.mjs';
+import { findBrowser, NONE } from './browser.mjs';
 export let BASE; export const aim = () => { BASE = new URL(process.env.SCHOOLOGY_URL || SCHOOL.schoology || 'https://app.schoology.com').origin; }; aim(); // again when the address is given on the welcome page
 const DAY = 864e5, wait = ms => new Promise(r => setTimeout(r, ms));
-const CHROME = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'].find(p => p && existsSync(p));
+/* Without the school's own address Schoology only has its general sign-in page, which asks for a Schoology password that most district accounts never had. */
+const known = () => !!(process.env.SCHOOLOGY_URL || SCHOOL.schoology);
+export const NEW_PASSWORD = 'Schoology asked for a new password. You don’t have to change anything: this usually means it isn’t the sign-in page your school uses. Check the address under School addresses, or add your calendar link here instead, which needs no sign-in.';
 
 /* ---------- what counts as school work ---------- */
 const TEST = /\b(tests?|quiz(zes)?|exams?|midterms?|finals|final (exam|test|assessment)|assessments?)\b/i, DRILL = /\b(fire|alarm|drill|lockdown|siren|covid|hearing|vision)\b/i;
@@ -29,8 +31,8 @@ export function keep(i) {
 
 /* ---------- Chrome, driven over a private pipe so no other program can reach it ---------- */
 export async function launch(profile, visible, url = 'about:blank', who = 'Schoology') {
-  if (!CHROME) throw new Error('Google Chrome was not found on this Mac.');
-  const p = spawn(CHROME, ['--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', ...(visible ? ['--window-size=1100,820'] : ['--headless=new', '--mute-audio']), url], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const browser = await findBrowser(); if (!browser) throw new Error(NONE);
+  const p = spawn(browser, ['--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', ...(visible ? ['--window-size=1100,820'] : ['--headless=new', '--mute-audio']), url], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const calls = new Map(), hear = new Set(); let n = 0, buf = '', closed = false;
   const ended = new Promise(r => { const end = () => { closed = true; for (const c of calls.values()) c.no(new Error('The browser window was closed.')); calls.clear(); r(); }; p.on('exit', end); p.on('error', end); });
   p.stdio[3].on('error', () => {}); p.stdio[4].on('error', () => {}); p.stdio[4].setEncoding('utf8');
@@ -69,27 +71,33 @@ function entries(v, out = []) {
 }
 
 export class Schoology {
-  constructor(dir) { this.profile = path.join(dir, 'schoology-chrome'); this.file = path.join(dir, 'schoology.json'); Object.assign(this, { cookies: null, work: {}, items: [], at: 0, tried: 0, error: '', busy: null, signing: false, checked: 0, unknown: 0 }); }
+  /* moved: the school's Schoology turned out to live at another address. open is for tests. */
+  constructor(dir, { moved = () => {}, open = launch, pace = 1200 } = {}) { Object.assign(this, { moved, open, pace, hint: '' }); this.profile = path.join(dir, 'schoology-chrome'); this.file = path.join(dir, 'schoology.json'); Object.assign(this, { cookies: null, work: {}, items: [], at: 0, tried: 0, error: '', busy: null, signing: false, checked: 0, unknown: 0 }); }
   async load() { try { const s = JSON.parse(await readFile(this.file, 'utf8')); this.cookies = s.cookies; this.work = s.work || {}; this.items = s.items || []; } catch (e) { if (e.code !== 'ENOENT') console.error('schoology.json could not be read'); } }
   async save() { await writeFile(this.file + '.tmp', JSON.stringify({ cookies: this.cookies, work: this.work, items: this.items }), { mode: 0o600 }); await rename(this.file + '.tmp', this.file); }
   get on() { return !!this.cookies; }
-  status() { return { signedIn: this.on, signing: this.signing, checking: !!this.busy, at: this.at, error: this.error, turnedIn: Object.values(this.work).filter(w => w === true).length, checked: this.checked, unknown: this.unknown }; }
+  status() { return { address: known(), hint: this.hint, signedIn: this.on, signing: this.signing, checking: !!this.busy, at: this.at, error: this.error, turnedIn: Object.values(this.work).filter(w => w === true).length, checked: this.checked, unknown: this.unknown }; }
   /* Turned in, or past due with nothing on the page to hand in (class work, outside tools), where "late" would be a guess. */
   isDone(i) { const w = this.work[workId(i.link)]; return w === true || (i.at < Date.now() && (w === null || (this.on && i.type === 'external_tool'))); }
 
   /* Opens a window for the user to sign in themselves, then keeps only Schoology's own cookies. */
   async signIn() {
-    if (this.signing) return; this.signing = true; this.error = ''; let b; const gen = this.gen ||= 0;
+    if (this.signing) return; this.signing = true; this.error = this.hint = ''; let b; const gen = this.gen ||= 0;
     try {
-      await this.busy; b = await launch(this.profile, true, BASE + '/home'); const until = Date.now() + 10 * 6e4; let ok = 0;
+      await this.busy; b = await this.open(this.profile, true, BASE + '/home'); const until = Date.now() + 10 * 6e4, seen = new Map(); let ok = 0, at = '', gone = 0;
       while (ok < 2) {
-        await wait(1200); if (b.closed) throw new Error('The sign-in window was closed before you were signed in.'); if (Date.now() > until) throw new Error('Sign-in timed out. Try again.');
-        const { targetInfos } = await b.send('Target.getTargets'); ok = targetInfos.some(t => t.type === 'page' && inside(t.url)) ? ok + 1 : 0;
+        await wait(this.pace); if (b.closed) throw new Error(this.hint || 'The sign-in window was closed before you were signed in.'); if (Date.now() > until) throw new Error(this.hint || 'Sign-in timed out. Try again.');
+        const { targetInfos } = await b.send('Target.getTargets'), mine = targetInfos.filter(t => t.type === 'page' && ours(t.url)); let stuck = false;
+        gone = targetInfos.some(t => t.type === 'page') ? 0 : gone + 1; if (gone > 1) throw new Error(this.hint || 'The sign-in window was closed before you were signed in.'); // on a Mac the browser itself stays open after its last window is closed
+        for (const t of mine) if (await newPassword(b, t, seen)) stuck = true; else if (inside(t.url, true)) at = t.url;
+        if (mine.length) this.hint = stuck ? NEW_PASSWORD : ''; ok = !stuck && mine.some(t => inside(t.url, true)) ? ok + 1 : 0;
       }
+      // Starting from a portal such as ClassLink or Clever can end at another Schoology address than the one that was typed.
+      const there = new URL(at).origin; if (gen === this.gen && there !== BASE) { BASE = there; await this.moved(there); }
       const host = new URL(BASE).hostname, { cookies } = await b.send('Storage.getCookies');
       if (gen !== this.gen) return; // signed out while the window was still open
       this.cookies = cookies.filter(c => { const d = c.domain.replace(/^\./, ''); return host === d || host.endsWith('.' + d); }); await this.save();
-    } catch (e) { this.error = e.message; } finally { await b?.close(); this.signing = false; }
+    } catch (e) { this.error = this.hint || e.message; } finally { await b?.close(); this.signing = false; this.hint = ''; }
     if (this.on && !this.error) this.refresh([], true);
   }
   async signOut() { this.gen = (this.gen || 0) + 1; await this.busy; this.cookies = null; this.work = {}; this.items = []; this.at = this.tried = 0; this.error = ''; this.checked = this.unknown = 0; await rm(this.file, { force: true }); await rm(this.profile, { recursive: true, force: true }); }
@@ -101,7 +109,7 @@ export class Schoology {
     return this.busy = this.read(feed).then(() => { this.at = Date.now(); this.error = ''; }, e => { this.error = e.message; }).finally(() => { this.busy = null; });
   }
   async read(feed) {
-    const b = await launch(this.profile, false);
+    const b = await this.open(this.profile, false);
     try {
       const { targetInfos } = await b.send('Target.getTargets'), { sessionId: s } = await b.send('Target.attachToTarget', { targetId: targetInfos.find(t => t.type === 'page').targetId, flatten: true });
       const go = async (url, settle = 900) => {
@@ -131,4 +139,15 @@ export class Schoology {
     } finally { await b.close(); }
   }
 }
-function inside(u) { try { const x = new URL(u); return x.origin === BASE && !/^\/($|login|user\/login|sso|saml|register|logout)/i.test(x.pathname); } catch { return false; } }
+/* The school's own address, or any other school address at Schoology. Its public pages, such as help, don't count. */
+const ours = u => { try { const x = new URL(u); return x.origin === BASE || (x.protocol === 'https:' && /^(?!(www|support|help|developers?|status|info)\.)[a-z0-9-]+\.schoology\.com$/i.test(x.hostname)); } catch { return false; } };
+/* Signed in, and past every page about signing in. Only while signing in may it be another school address. */
+export function inside(u, any) { try { const x = new URL(u); return (any ? ours(u) : x.origin === BASE) && !/^\/($|login|user\/login|sso|saml|register|logout)|passw|forgot|reset/i.test(x.pathname); } catch { return false; } }
+/* Two boxes for a password on one Schoology page mean it wants a new one. They are only counted, never read. */
+async function newPassword(b, t, seen) {
+  if (/passw|reset/i.test(new URL(t.url).pathname)) return true;
+  try {
+    if (!seen.has(t.targetId)) seen.set(t.targetId, (await b.send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId);
+    return (await b.send('Runtime.evaluate', { expression: `[...document.querySelectorAll('input[type=password]')].filter(e => e.offsetParent).length`, returnByValue: true }, seen.get(t.targetId))).result.value > 1;
+  } catch { seen.delete(t.targetId); return false; } // the page was changing just then
+}

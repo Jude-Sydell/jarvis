@@ -4,14 +4,15 @@
 # Everything goes into ~/Library/Application Support/Jarvis, plus Jarvis.app in Applications and a few LaunchAgents. No password is needed.
 # Run it again to update or repair. Your data is kept, and the old copy stays until the new one answers.
 # --replace switches over from a copy that setup.sh made. That copy's folder is left alone.
+# JARVIS_AUTO=1 is how Jarvis updates himself (update.mjs): the same steps, but his window is only touched if the app itself changed, and stays closed if it was.
 #
 # For testing: JARVIS_BASE, JARVIS_APPS and JARVIS_AGENTS move the install folder, Applications and LaunchAgents. JARVIS_ARCHIVE is a local archive
 # to use instead of the release, checked against JARVIS_SHA from the environment. JARVIS_DRY=1 prints what would be started, stopped and opened
 # instead of doing it, and skips the port check. JARVIS_DRY=down does the same and pretends the new copy never answers.
 TEST_SHA="${JARVIS_SHA:-}"
 # scripts/package.sh --stamp fills in these two.
-VERSION="v1.0.4"
-JARVIS_SHA="d2f15b444aed01aca36ed6dd9d61890be9f57bb9ecb9a9f8afe0f26f21d6d01f"
+VERSION="v1.1.0"
+JARVIS_SHA="0f6cf51de1a2b34148fd5bdfe4ccaae3fd730c903c5ea045d7587955f17df6b1"
 # Official builds, from nodejs.org (SHASUMS256.txt) and Ollama's GitHub release (sha256sum.txt).
 NODE_VERSION="v24.24.0"
 NODE_SHA="a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
@@ -61,7 +62,8 @@ agent() { # name, log, more keys, then the program and its arguments
     [ -z "$more" ] || echo "$more"
     [ -z "$log" ] || echo "<key>StandardOutPath</key><string>$(x "$log")</string><key>StandardErrorPath</key><string>$(x "$log")</string>"
     echo '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>ProcessType</key><string>Interactive</string>'
-    echo '</dict></plist>'; } > "$f.new" && plutil -lint -s "$f.new" && mv "$f.new" "$f"
+    echo '</dict></plist>'; } > "$f.new" && plutil -lint -s "$f.new" || return 1
+  if cmp -s "$f.new" "$f"; then rm -f "$f.new"; else mv "$f.new" "$f"; fi # an unchanged one is left alone, so macOS doesn't announce it again
 }
 argument() { plutil -extract "ProgramArguments.$2" raw -o - "$AGENTS/$1.plist" 2>/dev/null; }
 start() {
@@ -139,7 +141,7 @@ main() {
   set -u; PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; cd / || exit 1; umask 022
   local REPLACE="" a; for a in "$@"; do case "$a" in --replace) REPLACE=1;; *) stop "I don't know the option $a. The only one is --replace.";; esac; done
   case "${HOME:-}" in /?*) ;; *) stop "Your home folder is not set, so I don't know where to put Jarvis.";; esac
-  BASE="${JARVIS_BASE:-$HOME/Library/Application Support/Jarvis}"; BASE="${BASE%/}"; APPS="${JARVIS_APPS:-/Applications}"; AGENTS="${JARVIS_AGENTS:-$HOME/Library/LaunchAgents}"; DRY="${JARVIS_DRY:-}"
+  BASE="${JARVIS_BASE:-$HOME/Library/Application Support/Jarvis}"; BASE="${BASE%/}"; APPS="${JARVIS_APPS:-/Applications}"; AGENTS="${JARVIS_AGENTS:-$HOME/Library/LaunchAgents}"; DRY="${JARVIS_DRY:-}"; AUTO="${JARVIS_AUTO:-}"
   case "$BASE" in /?*/?*) ;; *) stop "JARVIS_BASE has to be a full path to a folder of its own.";; esac
   DL="$BASE/download"; GUI="gui/$(id -u)"; STAGE=""; LOCK=""; BACKUP="$BASE/previous.plist"; APP=""
   local LINE='curl -fsSL https://raw.githubusercontent.com/Jude-Sydell/jarvis/main/install.sh | bash'
@@ -177,6 +179,8 @@ Quit it, then run this again. Nothing was changed."
   fi
 
   # Ollama runs the AI. One that already answers is used as it is; otherwise Jarvis brings his own, which shares the same models folder.
+  # A models folder chosen when he was installed is kept, also when he updates himself and nothing tells him about it.
+  [ -n "${OLLAMA_MODELS:-}" ] || OLLAMA_MODELS="$(plutil -extract EnvironmentVariables.OLLAMA_MODELS raw -o - "$AGENTS/local.vesper.ollama.plist" 2>/dev/null)" || OLLAMA_MODELS=""
   local OURS="" HAVE; [ "$(argument local.vesper.ollama 0)" != "$BASE/runtime/ollama/ollama" ] || OURS=1
   HAVE="$(ollama_version)"
   if [ -n "$OURS" ] && [ -n "$HAVE" ] && [ -z "$DRY" ]; then
@@ -266,6 +270,14 @@ Quit it, then run this again. Nothing was changed."
   note "He is awake."
 
   say "5/5  Adding Jarvis to Applications"
+  if [ -n "$AUTO" ]; then # nobody asked, so nothing opens that wasn't open
+    local WAS="" SAME=""; ! ps -axww -o args= | grep -qF "$APP/Contents/MacOS/" || WAS=1; [ -z "$APP" ] || ! diff -rq "$BASE/app/mac/app/Jarvis.app" "$APP" >/dev/null 2>&1 || SAME=1
+    if [ -z "$SAME" ] && put_app; then
+      [ -z "$WAS" ] || ! real "open $APP" || { sleep 1; open -g "$APP"; sleep 3; }
+      agent local.vesper.signin "" "" "$APP/Contents/Helpers/jarvis-signin" && { halt local.vesper.signin; start local.vesper.signin; }
+    fi
+    say "Updated to $VERSION."; return 0
+  fi
   if put_app; then
     note "$APP"; quit "$APP/Contents/MacOS/"; if real "open $APP"; then sleep 1; open "$APP"; sleep 3; fi # open before the sign-in helper starts, so it does not open him a second time
     agent local.vesper.signin "" "" "$APP/Contents/Helpers/jarvis-signin" && { halt local.vesper.signin; start local.vesper.signin; } || note "Jarvis will not open by himself when you sign in. Open him from Applications."
@@ -279,7 +291,7 @@ Quit it, then run this again. Nothing was changed."
   note "macOS will ask before he uses the microphone, speech recognition, your calendar, photos, screen or keyboard. Say yes to the ones you want."
   note "It may also say that background items were added. That is Jarvis, so he is ready when you sign in. It may name Node.js or Ollama, the parts that run him."
   [ -z "$OTHER" ] || note "Your old copy was left alone, with its data in $OTHER/data. This one starts fresh."
-  note "To update later, run the same command again. To remove him:"
+  note "He updates himself from now on, and keeps your data. To remove him:"
   note "  curl -fsSL https://raw.githubusercontent.com/Jude-Sydell/jarvis/main/uninstall.sh | bash"
 }
 

@@ -22,6 +22,7 @@ import { PACE, pace } from './pace.mjs';
 import { Schoology, keep, isTest, isTestItem, workId, aim as aimSchoology } from './schoology.mjs';
 import { SCHOOL } from './school.mjs';
 import { FirstRun } from './firstrun.mjs';
+import { Updater, QUIET } from './update.mjs';
 import { OLLAMA, localLanded } from './local.mjs';
 import { Campus, aim as aimCampus } from './campus.mjs';
 import { answer as gradeAnswer } from './grades.mjs';
@@ -71,7 +72,7 @@ async function readEvents() {
   const [m, f] = await Promise.allSettled([config.mac ? readMac() : [], config.calendar.length ? readFeeds(config.calendar, 'event') : []]), bad = m.reason || f.reason; if (bad && (m.reason || !config.mac)) throw bad; // links that fail do not hide the Mac's own calendar
   const a = m.value, b = f.value || sources.event.items.filter(i => !i.mac), have = new Set(a.map(i => i.title + i.at)), list = [...a, ...b.filter(i => !have.has(i.title + i.at))]; if (bad || b.warn) Object.defineProperty(list, 'warn', { value: bad || b.warn }); return list;
 }
-const portal = new Schoology(DATA); await portal.load();
+const portal = new Schoology(DATA, { moved: async at => { config.sites = { ...config.sites, schoology: at }; SCHOOL.schoology = at; await save('config.json', config); } }); await portal.load();
 const campus = new Campus(DATA, changed); await campus.load(); setInterval(() => campus.refresh(), 6e4).unref();
 
 /* Each source keeps its last good answer, so a dropped connection never blanks the page. */
@@ -109,7 +110,7 @@ async function state(force, now1) { // now1: whatever is known this moment, wait
   const all = [...Object.entries(sources).flatMap(([k, s]) => (k === 'school' && schoolOn ? schoolItems() : s.on() ? s.items : [])), ...memory.notes].map(i => (i.kind === 'school' && i.test == null ? { ...i, test: isTest(i.title) } : i));
   return {
     items: [...all.filter(i => !(i.kind === 'mail' && drafts.waiting(i.id))), ...drafts.items()].filter(i => !memory.done[i.id] && !(memory.snoozed[i.id] > now)),
-    sources: Object.fromEntries(Object.entries(sources).map(([k, s]) => [k, { on: !!s.on(), at: s.at, error: s.on() ? s.error : '' }])), portal: portal.status(), campus: campus.status(),
+    sources: Object.fromEntries(Object.entries(sources).map(([k, s]) => [k, { on: !!s.on(), at: s.at, error: s.on() ? s.error : '' }])), portal: portal.status(), campus: campus.status(), version: updater.version,
     settings: { watchlist: config.watchlist, calendar: config.calendar.length, mac: config.mac, photos: !!config.photos, school: config.school.length, mail: config.mail?.user || '' }
   };
 }
@@ -177,12 +178,12 @@ const api = {
 };
 Object.assign(api, {
   'POST /api/schoology': async (_, b) => {
-    if (b.action === 'signin') portal.signIn(); else if (b.action === 'check') portal.refresh(sources.school.items.filter(keep), true); else if (b.action === 'signout') await portal.signOut(); else throw bad('Unknown action');
+    if (b.action === 'signin') { if (!portal.status().address) throw bad('Add your school’s Schoology address first'); portal.signIn(); } else if (b.action === 'check') portal.refresh(sources.school.items.filter(keep), true); else if (b.action === 'signout') await portal.signOut(); else throw bad('Unknown action');
     return state();
   }
 });
 api['POST /api/campus'] = async (_, b) => {
-  if (b.action === 'signin') campus.signIn(); else if (b.action === 'check') await campus.refresh(true); else if (b.action === 'signout') await campus.signOut(); else throw bad('Unknown action');
+  if (b.action === 'signin') { if (!campus.status().address) throw bad('Add your Infinite Campus address and district code first'); campus.signIn(); } else if (b.action === 'check') await campus.refresh(true); else if (b.action === 'signout') await campus.signOut(); else throw bad('Unknown action');
   return state();
 };
 api['POST /api/photos'] = async (_, b) => {
@@ -245,6 +246,11 @@ const brain = { facts: () => memory.facts, remember: async text => { const f = {
 const setup = new FirstRun({ dir: path.join(DATA, 'voice'), config, save: () => save('config.json', config), model: () => brain.claude.local(), ollama: OLLAMA, voiced: () => speaker.landed(), landed: () => { localLanded(brain.claude.local()); brain.claude.prime(brain).catch(() => {}); },
   sites: s => { for (const k of ['schoology', 'campus', 'district']) SCHOOL[k] = s[k] || ''; aimSchoology(); aimCampus(); } });
 await setup.look(); speaker.waiting = setup.voice.state !== 'ready'; brain.missing = () => setup.line(); setup.run().catch(e => console.error('setup:', e.message));
+/* New versions, put in by himself while nobody is using him. */
+let used = Date.now(); const TOLD = new Set(['POST /api/tab/reply', 'POST /api/tab/event', 'POST /api/signin']); // these come from his own helpers
+const updater = new Updater({ root, dir: DATA, config, save: () => save('config.json', config), idle: () => Date.now() - used > QUIET && !hearing && !tabTalk.on && !mouth.now && !voiceId.learning && !portal.signing && !portal.busy && !campus.signing && ![setup.brain, setup.voice].some(p => p.state === 'downloading') });
+api['GET /api/update'] = () => updater.status(); api['POST /api/update'] = async (_, b) => { if (typeof b.auto === 'boolean') await updater.set({ auto: b.auto }); if (b.check) await updater.check(); if (b.now) await updater.start(); return updater.status(); };
+updater.run();
 api['GET /api/setup'] = () => setup.status(); api['POST /api/setup'] = (_, b) => setup.answer(b); api['POST /api/setup/retry'] = () => setup.retry();
 /* Each device has its own conversation, so a yes on the phone never answers a question asked on the Mac. */
 setTimeout(() => brain.claude.prime(brain).catch(() => {}), 3000).unref(); setInterval(() => brain.claude.prime(brain).catch(() => {}), 10 * 6e4).unref(); // the local brain reads your items before you ask anything
@@ -375,7 +381,7 @@ Object.assign(api, {
 });
 async function phone(s) { s ||= await access.status(); if (s.url) s.qr = await helper.ask('qr', { text: s.url }).catch(() => null); return s; }
 /* These reach the Mac's own screen, microphone or speakers, so only the Mac may ask for them. */
-const here = new Set(['GET /api/setup', 'POST /api/setup', 'POST /api/setup/retry', 'GET /api/tab', 'POST /api/tab/reply', 'POST /api/tab/event', 'POST /api/make', 'POST /api/play', 'POST /api/hush', 'POST /api/wake', 'POST /api/pilot', 'GET /api/phone', 'POST /api/phone', 'POST /api/listen', 'POST /api/speak', 'POST /api/mac', 'POST /api/schoology', 'POST /api/campus', 'POST /api/photos', 'GET /api/photo', 'POST /api/photo', 'POST /api/connect', 'POST /api/hello']);
+const here = new Set(['GET /api/update', 'POST /api/update', 'GET /api/setup', 'POST /api/setup', 'POST /api/setup/retry', 'GET /api/tab', 'POST /api/tab/reply', 'POST /api/tab/event', 'POST /api/make', 'POST /api/play', 'POST /api/hush', 'POST /api/wake', 'POST /api/pilot', 'GET /api/phone', 'POST /api/phone', 'POST /api/listen', 'POST /api/speak', 'POST /api/mac', 'POST /api/schoology', 'POST /api/campus', 'POST /api/photos', 'GET /api/photo', 'POST /api/photo', 'POST /api/connect', 'POST /api/hello']);
 /* Words spoken into a phone, turned to text on this Mac. The recording is deleted straight after. */
 async function hearPhone(req) {
   const parts = []; let n = 0; for await (const c of req) { n += c.length; if (n > 25e5) throw bad('That was too long. Try a shorter one.'); parts.push(c); }
@@ -405,7 +411,7 @@ const serve = outside => http.createServer(async (req, res) => {
     if (key === 'POST /api/hear') { if (req.headers['content-type'] !== 'audio/wav') return send(403, '{"error":"Forbidden"}'); return send(200, JSON.stringify(await hearPhone(req))); }
     if (key === 'GET /api/photo' && other) return send(403, '{"error":"Forbidden"}'); // another website open on this Mac may not ask
     if (fn) {
-      let body = {};
+      if (req.method === 'POST' && !TOLD.has(key)) used = Date.now(); let body = {};
       if (req.method === 'POST') {
         if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(403, '{"error":"Forbidden"}');
         let raw = ''; for await (const c of req) { raw += c; if (raw.length > (key === 'POST /api/tab/reply' && who.local ? 4e6 : key === 'POST /api/wake' && who.local ? 4e5 : 2e4)) throw bad('Too long'); }

@@ -59,7 +59,7 @@ main() {
   fi
 
   d="$(argument local.vesper.signin 0)" && case "$d" in /?*/Jarvis.app/Contents/Helpers/jarvis-signin) app="${d%/Contents/Helpers/jarvis-signin}";; esac
-  drop local.vesper.dashboard; drop local.vesper.signin
+  drop local.vesper.update; drop local.vesper.dashboard; drop local.vesper.signin # an update that is under way stops first
   [ "$(argument local.vesper.awake 0)" != /usr/bin/caffeinate ] || drop local.vesper.awake # from an older version
   [ -z "$ONE" ] || [ -z "$OURS" ] || drop local.vesper.ollama
   quit "$ROOT/mac/"

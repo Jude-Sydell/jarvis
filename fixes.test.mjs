@@ -1,6 +1,6 @@
 /* node --test fixes.test.mjs   (small things that once went wrong; no network, no sound) */
 import test from 'node:test'; import assert from 'node:assert/strict'; import http from 'node:http';
-import { rundown } from './rundown.mjs'; import { Drafter } from './drafts.mjs'; import { readFeeds } from './sources.mjs'; import { Mouth } from './mouth.mjs'; import { gist, weather } from './web.mjs';
+import { rundown } from './rundown.mjs'; import { Jarvis } from './vesper.mjs'; import { Drafter } from './drafts.mjs'; import { readFeeds } from './sources.mjs'; import { Mouth } from './mouth.mjs'; import { gist, weather } from './web.mjs';
 test('a watchlist of only QQQ does not break the rundown', () => { const l = rundown({ items: [], quotes: [{ symbol: 'QQQ', name: 'Invesco QQQ', pct: 1, open: true, time: Date.now() }], sees: {}, down: [], grades: {} }); assert.match(l.at(-1), /everything/); });
 test('drafts leave quietly when email is disconnected', () => { const d = new Drafter({ store: { list: [{ status: 'ready', mail: 'm', to: 'a@b.c', at: 1 }] }, cfg: () => null }); assert.deepEqual(d.items(), []); });
 test('one broken calendar link does not hide the others', async () => {
@@ -21,3 +21,6 @@ test('a slow old calendar read never replaces a newer one', async () => {
   try { const slow = readFeeds([`${at}/a`], 'event'); await new Promise(ok => setTimeout(ok, 60)); await readFeeds([`${at}/a`], 'event'); await slow; assert.ok((await readFeeds([`${at}/a`, `${at}/ok`], 'event')).some(i => i.title === 'New')); } finally { s.close(); }
 });
 test('a draft he is not sure was saved is not shown as ready', () => { const d = new Drafter({ store: { list: [{ status: 'unsure', mail: 'm', to: 'a@b.c', at: 1 }] }, cfg: () => ({ user: 'x' }) }); assert.deepEqual(d.items(), []); assert.equal(d.waiting('m'), false); });
+test('"sir" never lands inside "Ms. Chen"', () => {
+  const j = Object.create(Jarvis.prototype); for (const f of ['sir', 'full']) { assert.equal(j[f]('Ms. Chen sent feedback. Want it?'), 'Ms. Chen sent feedback, sir. Want it?'); assert.equal(j[f]('Emails from Coach Reyes and Ms. Chen, sent at 5 p.m. today. Two more are old.'), 'Emails from Coach Reyes and Ms. Chen, sent at 5 p.m. today, sir. Two more are old.'); assert.equal(j[f]('All done.'), 'All done, sir.'); assert.equal(j[f]('Ask Dr. Lee'), 'Ask Dr. Lee'); }
+});

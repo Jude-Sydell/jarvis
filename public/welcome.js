@@ -1,6 +1,7 @@
-/* The first time Jarvis opens: one screen to say hello, then a small line at the bottom while his brain and voice arrive.
+/* The first time Jarvis opens: a few short steps, all of them optional, then a small line at the bottom while his brain and voice arrive.
    Only on the Mac. When everything was set up long ago this asks once, adds nothing to the page and never asks again. */
-import { address } from './look.js';
+import { address, wearing, clean, BARE, PALETTES, LOOKS } from './look.js';
+import { yours } from './help.js';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const AGAIN = 3000, GONE = 340;
 
@@ -19,9 +20,10 @@ const size = b => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math
 const ready = p => !p || p.state === 'ready';
 
 /* The school boxes, for the welcome and for Sources. k starts their ids, so both can be on the page at once. */
-const fields = k => [['schoology', 'Schoology address', 'Like https://yourschool.schoology.com'], ['campus', 'Infinite Campus address', 'Like https://yourdistrict.infinitecampus.org'], ['district', 'Infinite Campus district code', 'The word after /portal/students/ at sign-in']]
-  .map(([name, label, hint]) => { const id = `${k}-${name}`; return `<div><label for="${id}">${label}</label><input id="${id}" name="${name}" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="${id}-hint ${id}-err"><small id="${id}-hint">${hint}</small><p class="err" id="${id}-err" role="alert"></p></div>`; }).join('');
-const typed = f => Object.fromEntries($$('input', f).map(i => [i.name, i.value.trim()]));
+const BOXES = { schoology: ['Schoology address', 'What the address bar shows when you’re signed in at school, like https://yourschool.schoology.com'], campus: ['Infinite Campus address', 'Like https://yourdistrict.infinitecampus.org'], district: ['Infinite Campus district code', 'The word after /portal/students/ at sign-in'] };
+const boxes = (k, names) => names.map(name => { const [label, hint] = BOXES[name], id = `${k}-${name}`; return `<div><label for="${id}">${label}</label><input id="${id}" name="${name}" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="${id}-hint ${id}-err"><small id="${id}-hint">${hint}</small><p class="err" id="${id}-err" role="alert"></p></div>`; }).join('');
+const fields = k => boxes(k, Object.keys(BOXES));
+const typed = f => Object.fromEntries($$('input:not([type=radio])', f).map(i => [i.name, i.value.trim()]));
 const wrong = (f, name, text) => { const i = $(`[name=${name}]`, f); $(`#${i.id}-err`, f).textContent = text; text ? i.setAttribute('aria-invalid', 'true') : i.removeAttribute('aria-invalid'); };
 const point = (f, name, text) => { wrong(f, name, text); const i = $(`[name=${name}]`, f); i.focus(); i.select(); i.parentElement.scrollIntoView({ block: 'nearest' }); };
 /* The Mac says what is wrong in a sentence. It goes beside the box it is about. */
@@ -31,30 +33,39 @@ const ask = async (url = '/api/setup', body) => {
   if (!r.ok || !j?.brain) throw Object.assign(new Error(j?.error || 'That didn’t save. Try again in a moment.'), { status: r.status }); return j;
 }, plain = e => (e.status ? e.message : 'Jarvis isn’t answering. Try again in a moment.');
 
-const ASK = `<form autocomplete="off" novalidate><div class="body">
-  <h2 id="welcomeTitle"><label for="wName">What should I call you?</label></h2><p id="wAbout">Everything here is optional, and it stays on this Mac.</p>
-  <input id="wName" name="name" maxlength="60" placeholder="Your name" autocomplete="off" spellcheck="false" aria-describedby="wAbout wName-err"><p class="err" id="wName-err" role="alert"></p>
-  <details><summary>Connect school (optional)</summary><div class="fields">${fields('w')}</div></details></div>
-  <p class="err" id="wErr" role="alert"></p><div class="acts"><button class="solid">Start</button><button type="button" class="ghost" data-do="skip">Skip</button></div></form>`;
-const NOTE = `<div class="body"><h2 id="welcomeTitle" tabindex="-1"></h2><p id="wSoon" hidden>My brain is still downloading. The bottom of the screen shows how far along it is.</p>
-  <div class="two"><section><h3>What you can do now</h3><ul><li>Drag the globe to look around, and click a name to open it.</li><li>Open <b>Sources</b> on the globe to connect your calendar, email and school.</li><li id="wTalk"></li></ul></section>
-  <section><h3>What your Mac may ask</h3><ul><li><b>Microphone:</b> to hear “Hey Jarvis” and what you say next.</li><li><b>Calendar:</b> to show your events, and add or move them when you ask.</li><li><b>Accessibility:</b> to use the mouse and keyboard for you, in pilot mode and the drop-down tab.</li></ul></section></div>
-  <p>Say yes only to the ones you want. You can change your mind in System Settings, under Privacy &amp; Security.</p></div><div class="acts"><button type="button" class="solid" data-do="done">Got it</button></div>`;
+/* ---- the steps. Every one can be left with Skip, and nothing in them is needed for him to work. ---- */
+const LAST = 3, dot = (p, on) => `<label><input type="radio" name="wPalette" value="${p}"${on ? ' checked' : ''}><i style="background:radial-gradient(circle,${PALETTES[p].dots} 0 28%,${PALETTES[p].bg} 32%)"></i><span>${LOOKS.palette[p].name}</span></label>`;
+const chips = (k, l) => Object.entries(LOOKS[k]).map(([v, { name }]) => `<label><input type="radio" name="w-${k}" value="${v}"${l[k] === v ? ' checked' : ''}><span>${name}</span></label>`).join('');
+const acts = (n, go, skip) => `<p class="err" id="wErr" role="alert"></p><div class="acts"><button class="solid">${go}</button>${skip ? `<button type="button" class="ghost" data-do="${n ? 'next' : 'skip'}">${skip}</button>` : ''}${n ? '<button type="button" class="back" data-do="back">Back</button>' : ''}<span class="of">${n + 1} of ${LAST + 1}</span></div>`;
+const STEPS = [
+  () => `<h2 id="welcomeTitle"><label for="wName">What should I call you?</label></h2><p id="wAbout">Setup takes about a minute. You can skip any of it, and it all stays on this Mac.</p>
+    <input id="wName" name="name" maxlength="60" placeholder="Your name" autocomplete="off" spellcheck="false" aria-describedby="wAbout wName-err"><p class="err" id="wName-err" role="alert"></p>`,
+  l => `<h2 id="welcomeTitle" tabindex="-1">How should I look?</h2><p>Pick anything and I change right away. There is much more under Look, bottom right.</p>
+    <fieldset class="dots"><legend>Colors</legend><div>${Object.keys(PALETTES).map(p => dot(p, l.palette === p)).join('')}</div></fieldset>
+    <fieldset class="chips"><legend>Globe</legend><div>${chips('globe', l)}</div></fieldset><fieldset class="chips"><legend>How much I say</legend><div>${chips('replies', l)}</div></fieldset>`,
+  () => `<h2 id="welcomeTitle" tabindex="-1">What do you want to connect?</h2><p>Only what you use. Email, photos and your phone can be added any time in Sources, on the globe.</p>
+    <div class="row"><span><b>Calendar</b><small id="wCal" role="status">See your events, and have me add or move them</small></span><button type="button" class="ghost" data-do="calendar">Connect</button></div>
+    <details><summary>I use Schoology</summary><div class="fields">${boxes('w', ['schoology'])}</div></details><details><summary>I use Infinite Campus</summary><div class="fields">${boxes('w', ['campus', 'district'])}</div></details>`,
+  (l, s, name) => yours(`<h2 id="welcomeTitle" tabindex="-1">${name ? 'You’re set. Here’s how I work.' : 'Here’s how I work.'}</h2>${ready(s.brain) ? '' : '<p>My brain is still downloading, so talking and pilot mode start once it’s here. The bottom of the screen shows how far along it is.</p>'}
+    <div class="two"><section><h3>The basics</h3><ul><li><b>Talk:</b> say “Hey Jarvis”, or double-click the globe. Click it once to type.</li><li><b>Let me take over:</b> say “Hey Jarvis, take over” or press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>Return</kbd>, then tell me what to do. I use the mouse and keyboard for you.</li><li><b>From any app:</b> press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>Space</kbd> and ask about what’s on your screen.</li><li><b>Stop me:</b> press <kbd>Esc</kbd> twice, any time. Say “that’s all” to finish.</li></ul></section>
+    <section><h3>What your Mac may ask</h3><ul><li><b>Microphone</b> and <b>Speech Recognition:</b> to hear you.</li><li><b>Accessibility:</b> to click and type when I take over.</li><li><b>Screen Recording:</b> to see the window you ask about.</li><li><b>Calendar:</b> only if you connect it.</li></ul></section></div>
+    <p>Say yes only to the permissions you want. Everything here is also under Help, bottom left.</p>`, l)
+];
 
 /* The same boxes in Sources, for later. The part stays hidden if the Mac has no answer about them. */
-export const schoolHtml = open => `<details name="src" id="schoolSrc" hidden${open ? ' open' : ''}><summary>School addresses<small></small></summary><form autocomplete="off" novalidate><p>Where Jarvis finds your assignments and grades. Leave a box empty if your school doesn’t use it.</p><div class="fields">${fields('s')}</div><div class="acts"><button class="solid">Save</button></div></form></details>`;
-export function schoolCard(el, { toast, seat, saved }) {
+export const schoolHtml = open => `<details name="src" id="schoolSrc" hidden${open ? ' open' : ''}><summary>School addresses<small></small></summary><form autocomplete="off" novalidate><p>Only for students whose school uses Schoology or Infinite Campus. Leave empty what you don’t use.</p><div class="fields">${fields('s')}</div><div class="acts"><button class="solid">Save</button></div></form></details>`;
+export function schoolCard(el, { toast, seat, saved, focus }) {
   const f = $('form', el), b = $('.solid', f), show = s => { for (const i of $$('input', f)) i.value = s.sites?.[i.name] || ''; $('summary small', el).textContent = s.sites?.schoology || s.sites?.campus ? 'Saved' : 'Not set'; };
   el.ontoggle = seat; f.oninput = e => wrong(f, e.target.name, '');
   f.onsubmit = async e => {
     e.preventDefault(); if (b.disabled) return; const v = typed(f); b.disabled = true; b.textContent = 'Saving'; for (const k in v) wrong(f, k, '');
     try { show(await ask('/api/setup', v)); toast('School addresses saved'); saved(); } catch (x) { const k = about(x, v); if (k) point(f, k, x.message); else toast(plain(x)); } finally { b.disabled = false; b.textContent = 'Save'; if (el.isConnected) seat(); }
   };
-  ask().then(s => { show(s); el.hidden = false; if (el.isConnected) seat(); }).catch(() => {});
+  ask().then(s => { show(s); el.hidden = false; if (el.isConnected) { seat(); if (focus) $(`[name=${focus === 'campus' ? 'campus' : 'schoology'}]`, f).focus(); } }).catch(() => {});
 }
 
 export function mountWelcome({ root, globe, mac, clear, place, saved, room }) {
-  let now = null, page = '', el = null, line = null, timer = 0, asking = false, stopped = false, worked = false, sending = false, trying = false, gauge = new Gauge(), eta = '', etaAt = 0, told = '';
+  let now = null, page = '', step = 0, el = null, line = null, timer = 0, asking = false, stopped = false, worked = false, sending = false, trying = false, gauge = new Gauge(), eta = '', etaAt = 0, told = '';
 
   /* ---- asking the Mac ---- */
   const busy = () => !!now && !(ready(now.brain) && ready(now.voice));
@@ -65,31 +76,38 @@ export function mountWelcome({ root, globe, mac, clear, place, saved, room }) {
 
   /* ---- the welcome: the globe sinks out of the way, as it does for a chat ---- */
   function open() {
-    dispatchEvent(new Event('jarvis-stop')); clear(); page = 'ask'; root.classList.add('welcoming'); place(); globe.chat = globe.open = true; globe.wake();
-    el = document.createElement('section'); el.id = 'welcome'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'welcomeTitle'); el.innerHTML = ASK; root.append(el);
-    $('form', el).onsubmit = e => { e.preventDefault(); start(); }; el.oninput = e => { wrong(el, e.target.name, ''); $('#wErr', el).textContent = ''; }; el.onclick = e => { const d = e.target.closest('[data-do]')?.dataset.do; if (d === 'skip') skip(); else if (d === 'done') close(); };
-    $('details', el).ontoggle = e => { el.classList.toggle('more', e.target.open); if (e.target.open) e.target.scrollIntoView({ block: 'nearest' }); };
-    $('#wName', el).value = now.name || ''; $('#wName', el).focus({ preventScroll: true });
+    if (page) return; dispatchEvent(new Event('jarvis-stop')); clear(); page = 'ask'; root.classList.add('welcoming'); place(); globe.chat = globe.open = true; globe.wake();
+    el = document.createElement('section'); el.id = 'welcome'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'welcomeTitle'); root.append(el);
+    el.oninput = e => { const { name, value } = e.target; if (e.target.type === 'radio') return wear(name === 'wPalette' ? { palette: value, ...BARE } : { [name.slice(2)]: value }); wrong(el, name, ''); $('#wErr', el).textContent = ''; };
+    el.onclick = e => { const b = e.target.closest('[data-do]'), d = b?.dataset.do; if (!d || sending) return; if (d === 'skip') show(LAST); else if (d === 'next') show(step + 1); else if (d === 'back') show(step - 1); else calendar(b); };
+    show(0);
   }
-  async function start() {
-    if (sending) return; const v = typed(el), b = $('.solid', el), say = $('#wErr', el); sending = true; b.disabled = true; say.textContent = ''; for (const k in v) wrong(el, k, '');
-    try { take(await ask('/api/setup', v)); next(); note(v.name); callMe(v.name).finally(saved); }
-    catch (e) { const k = about(e, v); b.disabled = false; if (k) { $('details', el).open = true; point(el, k, e.message); } else { say.textContent = plain(e); b.focus(); } }
+  function show(n) {
+    step = n; page = n === LAST ? 'note' : 'ask'; el.innerHTML = `<form autocomplete="off" novalidate><div class="body">${STEPS[n](clean(wearing()), now, now.name)}</div>${acts(n, n === LAST ? 'Start' : 'Next', ['Skip setup', 'Skip', 'Skip'][n])}</form>`; el.dataset.step = n;
+    $('form', el).onsubmit = e => { e.preventDefault(); go(); };
+    for (const d of $$('details', el)) d.ontoggle = () => { if (d.open) $('input', d).focus(); d.scrollIntoView({ block: 'nearest' }); };
+    for (const i of $$('.fields input', el)) if (i.value = now.sites?.[i.name] || '') i.closest('details').open = true;
+    if (!n) $('#wName', el).value = now.name || ''; $(n ? 'h2' : '#wName', el).focus({ preventScroll: true });
+  }
+  /* Each step is kept as you leave it. The last one is what marks the welcome as done, so a window closed halfway starts it again. */
+  async function go() {
+    if (sending) return; const v = typed(el), b = $('.solid', el), say = $('#wErr', el); if (step === 1) return show(2); if (step === LAST) { ask('/api/setup', {}).then(s => { take(s); next(); }).catch(() => {}); return close(); }
+    sending = true; b.disabled = true; say.textContent = ''; for (const k in v) wrong(el, k, '');
+    try {
+      if (v.campus && !v.district && !/\/portal\/\w+\/[\w.-]+/.test(v.campus)) throw Object.assign(new Error('I need the district code too. It is the word after /portal/students/ in the sign-in address, or paste that whole address above.'), { status: 400, at: 'district' });
+      const s = await ask('/api/setup', { ...v, more: true }); take(s); next(); if (!step && v.name) await callMe(v.name); saved(); sending = false; show(step + 1);
+    } catch (e) { const k = e.at || about(e, v); b.disabled = false; if (k) { const d = $(`[name=${k}]`, el).closest('details'); if (d) d.open = true; point(el, k, e.message); } else { say.textContent = plain(e); b.focus(); } }
     finally { sending = false; }
   }
-  /* The answer is also what he says instead of "sir". It is kept with the look, where Look can change it, and that has room for a short name only. */
-  async function callMe(name) {
-    const who = [name, name.split(/\s+/)[0]].find(n => /^[\p{L}\p{M}'’ .-]{1,20}$/u.test(n)); if (!who) return;
-    try { const r = await fetch('/api/look'); if (r.ok) await fetch('/api/look', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...await r.json(), callme: who }) }); } catch {}
-  }
-  /* Skipping is remembered too, so he only ever asks once. */
-  const skip = () => { if (sending) return; ask('/api/setup', {}).then(s => { take(s); next(); }).catch(() => {}); note(''); };
-  function note(name) {
-    page = 'note'; el.innerHTML = NOTE; const h = $('h2', el), soon = !ready(now.brain); h.textContent = name ? `Good to meet you, ${name}.` : 'Good to meet you.'; $('#wSoon', el).hidden = !soon;
-    $('#wTalk', el).textContent = `${soon ? 'Once my brain is here, click' : 'Click'} the middle of the globe to type to me, or say “Hey Jarvis”. Try “What is due this week?”`; h.focus({ preventScroll: true });
+  /* The name is also what he says instead of "sir". It is kept with the look, where Look can change it, and that has room for a short name only. */
+  const callMe = name => { const who = [name, name.split(/\s+/)[0]].find(n => /^[\p{L}\p{M}'’ .-]{1,20}$/u.test(n)); return who ? wear({ callme: who }) : null; };
+  const wear = async v => { try { await fetch('/api/look', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(v) }); saved(); } catch {} };
+  async function calendar(b) {
+    const say = $('#wCal', el), put = t => { if (say.isConnected) say.textContent = t; }; b.disabled = true; put('Your Mac is asking for permission. Choose Allow Full Access.');
+    try { const r = await fetch('/api/mac', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"on":true}' }), j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || 'That didn’t work. You can try again in Sources.'), { status: r.status }); put('Connected'); b.textContent = 'Done'; saved(); } catch (e) { put(plain(e)); b.disabled = false; }
   }
   function close() { if (!page) return; page = ''; const old = el; el = null; old.inert = true; old.classList.add('leaving'); setTimeout(() => old.remove(), GONE); root.classList.remove('welcoming'); globe.chat = globe.open = false; globe.pulse(); draw(); $('#core').focus({ preventScroll: true }); }
-  const keys = e => { if (!page || e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) page === 'ask' ? skip() : close(); } else if (el.contains(e.target)) e.stopPropagation(); };
+  const keys = e => { if (!page || e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) page === 'ask' ? show(LAST) : go(); } else if (el.contains(e.target)) e.stopPropagation(); };
 
   /* ---- the line at the bottom ---- */
   const put = (e, t) => { if (e.textContent !== t) e.textContent = t; };
@@ -113,6 +131,9 @@ export function mountWelcome({ root, globe, mac, clear, place, saved, room }) {
   function drop() { if (!line) return; line.box.remove(); line.after.remove(); line = null; root.classList.remove('setting'); room(0); }
 
   /* ---- the first look. Anything but a clear answer means there is nothing to do. ---- */
-  if (mac()) ask().then(s => { if (s.first) now = s; if (!s.first && ready(s.brain) && ready(s.voice)) return; addEventListener('keydown', keys, true); document.addEventListener('visibilitychange', look); addEventListener('resize', draw); if (s.first) open(); take(s); next(); }).catch(() => {});
+  if (mac()) {
+    addEventListener('keydown', keys, true); addEventListener('jarvis-setup', () => ask().then(s => { now = s; open(); }).catch(() => {})); // Help can start it again
+    ask().then(s => { if (s.first) now = s; if (!s.first && ready(s.brain) && ready(s.voice)) return; document.addEventListener('visibilitychange', look); addEventListener('resize', draw); if (s.first) open(); take(s); next(); }).catch(() => {});
+  }
   return { get shown() { return !!page; } };
 }

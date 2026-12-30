@@ -1,4 +1,4 @@
-/* The first run: the few questions on the welcome page, and the two big downloads (his brain through Ollama, his voice from Hugging Face),
+/* The first run: the few steps on the welcome page, and the two big downloads (his brain through Ollama, his voice from Hugging Face),
    made in the background while the rest of Jarvis already works. Both pick up where they left off after a restart or a lost connection.
    A Mac that was already set up is left exactly as it is. */
 import path from 'node:path';
@@ -72,12 +72,12 @@ export class FirstRun {
   }
   status() {
     const { name = '', sites = {}, setup } = this.config, { schoology = '', campus = '', district = '' } = sites;
-    return { first: !!setup?.fresh && !setup.welcomed && !name && !schoology && !campus && !district, name, sites: { schoology, campus, district }, brain: { ...this.brain }, voice: { ...this.voice } };
+    return { first: !!setup?.fresh && !setup.welcomed, name, sites: { schoology, campus, district }, brain: { ...this.brain }, voice: { ...this.voice } };
   }
   async answer(b) {
     const { name, ...s } = clean(b), c = this.config; if (name != null) c.name = name;
     if (Object.keys(s).length) { c.sites = { ...c.sites, ...s }; this.sites(c.sites); }
-    await this.note({ welcomed: Date.now() }); return this.status();
+    await (b.more ? this.save() : this.note({ welcomed: Date.now() })); return this.status(); // more: there are steps to come, so a closed window starts the welcome again
   }
   note(v) { this.config.setup = { ...this.config.setup, ...v }; return this.save(); }
   /* For his own notes. A disk that is full must not keep him from starting. */

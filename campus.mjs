@@ -1,4 +1,4 @@
-/* Infinite Campus, read through the user's own sign-in. They sign in once in a separate Chrome window; only Infinite
+/* Infinite Campus, read through the user's own sign-in. They sign in once in a separate browser window; only Infinite
    Campus's own cookies are kept, never the password. After that one address is read: the list of grades. Nothing is sent. */
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +11,7 @@ export function aim() { // again when the address is given on the welcome page
   LOGIN = `${SITE}/campus/portal/students/${district}.jsp`; GRADES = `${SITE}/campus/resources/portal/grades`; HOME = `${SITE}/campus/nav-wrapper/student/portal/student/grades?appName=${district}`;
 }
 aim();
+const known = () => !!((process.env.CAMPUS_URL || SCHOOL.campus) && (process.env.CAMPUS_DISTRICT || SCHOOL.district)); // the sign-in page can't be found without both
 const DAY = 864e5, OUT = 'Infinite Campus signed you out. Sign in again.', wait = ms => new Promise(r => setTimeout(r, ms));
 const num = v => (v === '' || v == null || !Number.isFinite(+v) ? null : +v), text = v => String(v ?? '').replace(/\s+/g, ' ').trim();
 
@@ -44,7 +45,7 @@ export class Campus {
   async load() { try { const s = JSON.parse(await readFile(this.file, 'utf8')); Object.assign(this, { cookies: s.cookies, grades: s.grades || null, at: s.at || 0 }); } catch (e) { if (e.code !== 'ENOENT') console.error('campus.json could not be read'); } }
   async save() { await writeFile(this.file + '.tmp', JSON.stringify({ cookies: this.cookies, grades: this.grades, at: this.at }), { mode: 0o600 }); await rename(this.file + '.tmp', this.file); }
   get on() { return !!this.cookies; }
-  status() { return { signedIn: this.on, signing: this.signing, checking: !!this.busy, at: this.at, error: this.error, link: HOME, grades: this.grades }; }
+  status() { return { address: known(), signedIn: this.on, signing: this.signing, checking: !!this.busy, at: this.at, error: this.error, link: HOME, grades: this.grades }; }
 
   async get(cookies) {
     const r = await fetch(GRADES, { headers: { cookie: cookies.map(c => `${c.name}=${c.value}`).join('; '), accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(20000) });
@@ -57,10 +58,10 @@ export class Campus {
   async signIn() {
     if (this.signing) return; this.signing = true; this.error = ''; this.changed(); let b; const gen = this.gen;
     try {
-      await this.busy; b = await launch(this.profile, true, LOGIN, 'Infinite Campus'); const until = Date.now() + 10 * 6e4, host = new URL(SITE).hostname;
+      await this.busy; b = await launch(this.profile, true, LOGIN, 'Infinite Campus'); const until = Date.now() + 10 * 6e4, host = new URL(SITE).hostname; let gone = 0;
       for (;;) {
         await wait(1500); if (b.closed) throw new Error('The sign-in window was closed before you were signed in.'); if (Date.now() > until) throw new Error('Sign-in timed out. Try again.');
-        const { targetInfos } = await b.send('Target.getTargets'); if (!targetInfos.some(t => t.type === 'page' && t.url.startsWith(`${SITE}/campus/nav-wrapper/`))) continue;
+        const { targetInfos } = await b.send('Target.getTargets'); gone = targetInfos.some(t => t.type === 'page') ? 0 : gone + 1; if (gone > 1) throw new Error('The sign-in window was closed before you were signed in.'); if (!targetInfos.some(t => t.type === 'page' && t.url.startsWith(`${SITE}/campus/nav-wrapper/`))) continue;
         const { cookies } = await b.send('Storage.getCookies'), own = cookies.filter(c => { const d = c.domain.replace(/^\./, ''); return (host === d || host.endsWith('.' + d)) && '/campus/resources/portal'.startsWith(c.path.replace(/\/$/, '')); }).map(({ name, value }) => ({ name, value }));
         try { await this.get(own); } catch (e) { if (e.out) continue; throw e; } if (gen !== this.gen) return; this.cookies = own; await this.save(); break;
       }

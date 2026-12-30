@@ -31,16 +31,10 @@ for f in tokenizer.json tokenizer_config.json config.json; do get "$B/$f" "$DATA
 for f in conditional_decoder_q4 embed_tokens_q4 language_model_q4 speech_encoder_q4; do get "$B/onnx/$f.onnx" "$DATA/voice/turbo/$f.onnx"; get "$B/onnx/$f.onnx_data" "$DATA/voice/turbo/$f.onnx_data"; done
 for p in 254 256 287; do get "https://huggingface.co/kyutai/tts-voices/resolve/main/vctk/p${p}_023_enhanced.wav" "$DATA/voice/clips/p$p.wav"; done
 
-say "5/7  A few questions (press Return to skip any)"
-read -r -p "  Your name, for signing email drafts: " NAME || true
-read -r -p "  Your school's Schoology address (like https://yourschool.schoology.com): " SCHOOLOGY || true
-read -r -p "  Your Infinite Campus address (like https://yourdistrict.infinitecampus.org): " CAMPUS || true
-read -r -p "  Your Infinite Campus district code (the word in the sign-in address after /portal/students/): " DISTRICT || true
-NAME="$NAME" SCHOOLOGY="$SCHOOLOGY" CAMPUS="$CAMPUS" DISTRICT="$DISTRICT" node -e '
-const fs = require("fs"), f = process.argv[1]; let c = {}; try { c = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
-const e = process.env, site = v => { try { return v ? new URL(v.includes("://") ? v : "https://" + v).origin : ""; } catch { return ""; } };
-if (e.NAME) c.name = e.NAME.trim(); c.sites ||= {}; if (site(e.SCHOOLOGY)) c.sites.schoology = site(e.SCHOOLOGY); if (site(e.CAMPUS)) c.sites.campus = site(e.CAMPUS); if (e.DISTRICT) c.sites.district = e.DISTRICT.trim().replace(/\.jsp$/, "");
-fs.writeFileSync(f, JSON.stringify(c, null, 2), { mode: 0o600 });' "$DATA/config.json"
+say "5/7  Getting the welcome ready"
+# No questions here. Jarvis asks them himself when he opens, and every one can be skipped. A copy that was set up before keeps its settings.
+[ -s "$DATA/config.json" ] || { printf '{ "setup": { "fresh": %s000, "brain": true } }\n' "$(date +%s)" > "$DATA/config.json"; chmod 600 "$DATA/config.json"; }
+echo "  Jarvis asks your name and a few optional things when he opens."
 
 say "6/7  Building the Mac helpers"
 sh mac/build.sh; sh mac/mouth/build.sh; sh mac/ears/build.sh; sh mac/tab/build.sh; sh mac/photos/build.sh
@@ -64,6 +58,6 @@ launchctl bootstrap "gui/$(id -u)" "$AGENT"
 sh mac/app/install.sh
 for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:4477/ && break; sleep 1; done
 say "Done. Jarvis is at http://localhost:4477 and in your Applications folder."
-echo "Next: open Sources on the globe to connect your calendar, email and school. The README explains each one."
+echo "Next: follow the short welcome, or skip it. Sources, on the globe, is where you connect things later."
 echo "macOS will ask for the microphone, Calendar and (for the drop-down tab) Accessibility. Say yes to the ones you want."
 open http://localhost:4477 2>/dev/null || true

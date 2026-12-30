@@ -60,6 +60,8 @@ const WORK = /\b(finished|done with|turned in|handed in|submitted|completed|add|
 const LOOK = /\b(due|homework|assignments?|tests?|quiz(zes)?|exams?|deadlines?|calendar|schedule|events?|appointments?|coming up|going on|happening|e-?mails?|inbox|reminders?)\b/i, DOING = /\b(add|put|remove|delete|cancel|move|reschedule|snooze|mark|remind|finished|submitted|turned in|study for|best way|stocks?|price)\b/i;
 const CHATTY = /^(?:(?:hey|yo|so|man|ugh|well|honestly|jarvis|ok|okay|haha|lol),? )*(?:i(?:['’]?m| am| feel| felt| hate| love| like| can['’]?t (?:believe|sleep|focus)| had| just| think| don['’]?t (?:feel|like|know))\b|my (?:day|night|week|weekend|morning) (?:was|is|has)|(?:it|that)(?:['’]s| is| was) (?:so|such|been|a |pretty|really|funny|crazy)|today (?:was|is|has) |tell me (?:a|another|something)|what(?:['’]s| is) your|what do you think|do you (?:like|think|ever|want)|how (?:was|is) your|(?:what(?:['’]s| is| are) the best|how (?:do|should|can|would) i|any (?:tips|advice)|give me (?:some )?(?:tips|advice|a tip)))/i;
 
+/* The dot in "Ms. Chen" or "p.m." does not end a sentence. */
+const NOT = '(?<!\\b(?:M[rsx]|Mrs|Dr|Sr|Sra|Srta|Jr|Prof|Rev|Capt|Lt|Gen|Gov|St|Mt|Ave|vs|etc|approx|[A-Za-z]))';
 export class Jarvis {
   /* app: { items, mark, unmark, capture, edit, forget, quote, watch, refresh, helper, macOn, reloadCalendar } */
   constructor(app) { this.app = app; this.offers = new Map(); this.talk = []; this.pending = ''; this.page = { lines: [] }; this.seen = 0; this.shown = []; this.ctx = null; this.want = null; this.spare = new Set(); }
@@ -349,12 +351,12 @@ export class Jarvis {
     if (s) return this.note({ say: this.sir(s) }); const u = (f[0]?.lines || []).find(l => l[0] === 'User'); return this.note({ say: u ? `${ago(f[0].chat.at)} you said “${short(u[1], 160)}”, sir. Want to pick that back up?` : 'Remind me how that went, sir?' });
   }
   /* The model's own small talk, with the "sir" put in if it forgot. */
-  sir(say) { const t = String(say || '').replace(/[*_#]/g, '').replace(/,? (man|buddy|dude|bro)(?=[,.!?])/gi, '').replace(/\s+/g, ' ').trim().replace(/^(.{60,330}[.!?]) .*$/, (m, a) => (m.length > 340 ? a : m)).slice(0, 400); return !t || /\bsir\b/i.test(t) ? t : t.replace(/^(.*?[^.!?,\s])([.!?])(?=\s|$)/, '$1, sir$2'); }
+  sir(say) { const t = String(say || '').replace(/[*_#]/g, '').replace(/,? (man|buddy|dude|bro)(?=[,.!?])/gi, '').replace(/\s+/g, ' ').trim().replace(/^(.{60,330}[.!?]) .*$/, (m, a) => (m.length > 340 ? a : m)).slice(0, 400); return !t || /\bsir\b/i.test(t) ? t : t.replace(new RegExp(`^(.*?[^.!?,\\s]${NOT})([.!?])(?=\\s|$)`), '$1, sir$2'); }
 
   /* A real answer from the main brain is kept whole. Only the symbols that look wrong as plain text go, and it still says "sir". */
   full(say) {
     const t = String(say || '').replace(/```\w*\n?/g, '').replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2').replace(/(^|\s)\*(\S[^*\n]*\S)\*(?=\W|$)/g, '$1$2').replace(/`([^`\n]+)`/g, '$1').replace(/^#{1,6} +/gm, '').replace(/^\s*[*-] +/gm, '• ').replace(/,? (man|buddy|dude|bro)(?=[,.!?])/gi, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000);
-    return !t || t.length > 700 || /\bsir\b/i.test(t) ? t : t.replace(/^([^\n]*?[^.!?,\s\d])([.!?])(?=\s|$)/, '$1, sir$2');
+    return !t || t.length > 700 || /\bsir\b/i.test(t) ? t : t.replace(new RegExp(`^([^\\n]*?[^.!?,\\s\\d]${NOT})([.!?])(?=\\s|$)`), '$1, sir$2');
   }
 
   /* Read out from the real list, so dates are never made up. */

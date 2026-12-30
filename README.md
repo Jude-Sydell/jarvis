@@ -6,7 +6,7 @@ Everything runs on your own Mac: the AI, the voice and your data. No account, no
 
 ## What he does
 
-- **Your day at a glance.** School assignments and tests (Schoology), grades (Infinite Campus), Google Calendar or any calendar link, Gmail, and a stock watchlist, all on one globe.
+- **Your day at a glance.** Google Calendar or any calendar link, Gmail and a stock watchlist, all on one globe. If your school uses them, Schoology assignments and Infinite Campus grades too.
 - **Talks back.** A natural British voice made on your Mac. Ask "what's due this week?", "add study time tomorrow at 4", "move my haircut to Friday".
 - **Works on your screen.** Press **⌘⇧Space** in any app and a small tab drops down. "Find this cheaper", "summarize this page", "explain this", "reply to this email". He asks with a button before anything is sent, submitted, posted or deleted, never pays for anything or types passwords, and won't answer a live quiz or test.
 - **Pilot mode.** Say **"Hey Jarvis, take over"** (or press **⌘⇧Return**) and he takes the mouse and keyboard and works through what you tell him, listening for the next thing as he goes.
@@ -16,12 +16,13 @@ Everything runs on your own Mac: the AI, the voice and your data. No account, no
 - **Photos.** Find, save and tidy up duplicates and old screenshots, always asking before deleting.
 - **On your phone.** A private, password-protected link with a home-screen app and notifications (optional, through Tailscale).
 - **Yours to style.** 12 palettes or your own colors, 7 globes, openings, clocks, lettering, an evening palette, saved looks, what he calls you, how fast he talks and how much he says.
+- **Keeps himself up to date.** New versions go in by themselves while you aren't using him, and your data stays.
 
 ## What you need
 
 - A Mac with Apple silicon (M1 or later) and macOS 26 or newer. 16 GB of memory is recommended.
 - About 11 GB of free space, for the AI and the voice.
-- For signing in to Schoology or Infinite Campus: Google Chrome or Microsoft Edge. Nothing else needs them.
+- Only if you want to sign in to Schoology or Infinite Campus: Google Chrome, Microsoft Edge or Brave. Nothing else needs them.
 
 Nothing has to be installed first. The installer brings what Jarvis needs.
 
@@ -35,9 +36,34 @@ Nothing has to be installed first. The installer brings what Jarvis needs.
    ```
 
 3. Text scrolls by in five steps: checking your Mac, downloading, unpacking, starting Jarvis, and adding him to Applications. It asks no questions and needs no password.
-4. Jarvis opens by himself and asks what to call you and, if you like, your school's sites. You can skip all of it. When Terminal says "Done", you can close it.
+4. Jarvis opens by himself with a short welcome. When Terminal says "Done", you can close it.
 
-His voice (about 700 MB) and then the AI (Qwen3.5 9B, about 7.6 GB) keep downloading in the background. A line at the bottom of Jarvis shows how far along they are, and it carries on after a restart. Meanwhile you can look around, connect your calendar, email and school, and ask what is due or what is on your calendar. The Mac's built-in British voice speaks for him until his own is here. Chatting, jobs on your screen and pilot mode need the AI, so they wait for it.
+### The welcome
+
+Four quick steps, and you can skip any of them or all of them:
+
+1. **Your name**, which is what he calls you.
+2. **How he looks:** colors, the globe, and how much he says.
+3. **What to connect:** your calendar, and Schoology or Infinite Campus only if you use them. If you aren't in school, press Skip.
+4. **How he works:** the few things worth knowing, which are also below.
+
+To see it again, open **Help**, then **Setting up**, and press **Go through setup again**. Everything in it can be changed later in **Look** and **Sources**.
+
+### The basics
+
+| To do this | Do this |
+|---|---|
+| Talk to him | Say **"Hey Jarvis"**, or double-click the globe. Click it once to type. |
+| Let him take over the mouse and keyboard | Say **"Hey Jarvis, take over"** or press **⌘⇧Return**, then tell him what to do |
+| Ask about what's on your screen | Press **⌘⇧Space** in any app |
+| Stop him at once | Press **Escape twice**, anywhere |
+| Finish | Say **"that's all"** |
+
+The first time he takes over, macOS asks you to allow **Jarvis Tab** under Accessibility. He can't click or type without it.
+
+### While he downloads
+
+His voice (about 700 MB) and then the AI (Qwen3.5 9B, about 7.6 GB) keep downloading in the background. A line at the bottom of Jarvis shows how far along they are, and it carries on after a restart. Meanwhile you can look around, connect your calendar and email, and ask what is on your calendar. The Mac's built-in British voice speaks for him until his own is here. Chatting, jobs on your screen and pilot mode need the AI, so they wait for it.
 
 macOS may say that background items were added, and may name Node.js or Ollama. Those are the parts that run Jarvis, so he is ready when you sign in. The first answer after starting takes longer, while the AI loads.
 
@@ -68,7 +94,11 @@ Press Q to leave `less`.
 
 ### Update
 
-Paste the install line again. Your data is kept, and if the new version doesn't start, the old one is put back. If a part that uses the microphone, screen or keyboard changed, macOS asks for its permission again.
+From version 1.1.0 on, Jarvis updates himself. A few times a day he checks this repository for a new version. When there is one, he waits until you haven't used him for ten minutes, downloads it, checks it, and restarts, which takes a few seconds. Your settings, sign-ins, chats, memory and connections stay as they are. If the new version doesn't start, the old one is put back.
+
+**If you have version 1.0.4 or older, paste the install line one more time.** Those versions can't update themselves. Nothing you set up is lost.
+
+To see which version you have, update right away, or turn this off, open **Help**, then **Updates**. Pasting the install line again also still works. If a part that uses the microphone, screen or keyboard changed, macOS asks for its permission again.
 
 ### Moving from the older setup.sh install
 
@@ -86,18 +116,24 @@ The first line stops the old copy and the second copies your data. To start fres
 
 ## Connect your things
 
-Open **Sources** on the globe. Everything you enter stays in the data folder on your Mac.
+Open **Sources** on the globe. All of these are optional, and everything you enter stays in the data folder on your Mac.
 
 | Source | What to do |
 |---|---|
 | **Calendar** | Use the calendars on this Mac, so Jarvis can add and move events. Or paste a link, which he can only read: in Google Calendar settings, pick your calendar and copy the "Secret address in iCal format". Any iCal link works. |
 | **Gmail** | Turn on 2-Step Verification, make an [app password](https://myaccount.google.com/apppasswords), and enter your address and that password. Jarvis reads mail and saves drafts. He never sends. |
-| **Schoology** | Click Schoology in Sources and sign in once in the window that opens. Or paste the iCal link from your Schoology calendar. |
-| **Infinite Campus** | Click Infinite Campus in Sources and sign in once in the window that opens. It uses the address and district code from School addresses, which Jarvis also asks for when he first opens. |
 | **Photos** | Turn on Photos in Sources. macOS asks for permission. |
 | **Phone** | Sources, then Phone. Follow the steps to install Tailscale and set a password. |
+| **Schoology** | Only if your school uses it. See below. |
+| **Infinite Campus** | Only if your school uses it. See below. |
 
-If you skipped the school questions, or change schools, open Sources, then **School addresses**, on the Mac. The district code is the word after `/portal/students/` in the Infinite Campus sign-in address.
+### School sites
+
+**Schoology.** Jarvis needs your school's own Schoology address, because the general Schoology page often doesn't accept district logins. To find it, sign in the way you do at school and look at the address bar: it is something like `https://yourschool.schoology.com`, or `https://app.schoology.com` if your school has none of its own. Add it under Sources, Schoology, then press **Sign in** and sign in once in the window that opens. If your school starts from another page, such as ClassLink or Clever, go to that page in the same window and open Schoology from there.
+
+**If it asks you to change your password,** don't. It usually means that isn't your school's sign-in page. Close the window and check the address. If it keeps happening, skip signing in: in Schoology, open your calendar, copy its iCal link, and paste it under Sources, Schoology. Due dates work the same way; he just can't see what you already turned in.
+
+**Infinite Campus.** Add the address and the district code under Sources, then sign in once. The district code is the word after `/portal/students/` in the sign-in address. You can also paste that whole address, and he finds the code in it.
 
 ### What macOS asks for
 
@@ -131,7 +167,7 @@ Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead,
 ## Privacy
 
 - Your data stays in the data folder on your Mac, `~/Library/Application Support/Jarvis/data`: settings, chats, memory, sign-ins and the voice files. Only your Mac account can open it. It is never part of this repository.
-- The AI, the voice and the voice check run on your Mac. After the downloads, Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices) and to look up things that change. For news, scores, prices and the like he sends a few search words, taken from what you asked, to DuckDuckGo and reads the pages it finds. For a forecast he sends the name of the town to Open-Meteo. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
+- The AI, the voice and the voice check run on your Mac. After the downloads, Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices), to see if there is a new version of him here on GitHub, and to look up things that change. The version check sends nothing about you or your Mac, and you can turn it off. For news, scores, prices and the like he sends a few search words, taken from what you asked, to DuckDuckGo and reads the pages it finds. For a forecast he sends the name of the town to Open-Meteo. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
 - The phone link is off until you set it up, and is protected by your password.
 
 ## Troubleshooting
@@ -141,6 +177,9 @@ Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead,
 - **"Another program is using port 4477"** (or 4478): the message names the program. Quit it, then paste the install line again.
 - **"Ollama on this Mac is too old":** update it from [ollama.com](https://ollama.com), then press **Try again**.
 - **Accessibility is on but he still can't click or type,** usually after an update: in System Settings, then Privacy & Security, then Accessibility, select **Jarvis Tab** and remove it with the minus button. Then ask him to do something on your screen, and he asks for it again. The same goes for Screen Recording.
+- **"I couldn't find Google Chrome, Microsoft Edge or Brave":** it is only needed to sign in to Schoology or Infinite Campus. If you have one of them, open it, leave it open, and press **Sign in** again.
+- **Schoology asks for a new password:** see [School sites](#school-sites). You don't have to change it.
+- **An update didn't work:** he goes back to the version you had and tries again the next day. The reason is in `~/Library/Application Support/Jarvis/data/update.log`. Pasting the install line again also works.
 - **No voice:** check the Mac isn't muted. If his own voice isn't ready, the Mac's built-in British voice fills in.
 - **Slow answers:** close other heavy apps. The AI needs about 8 GB of memory.
 - **Logs:** `open "$HOME/Library/Application Support/Jarvis/data/vesper.log"`
@@ -176,7 +215,7 @@ cd jarvis
 ./setup.sh
 ```
 
-setup.sh checks your Mac, installs the packages, downloads the AI and the voice before it starts Jarvis, asks your name and your school's sites in Terminal, and builds the Mac helpers. Jarvis then runs from this folder, so keep it where it is. Your data is in its `data/` folder and the log is `data/vesper.log`. To update, run `git pull` and `./setup.sh` again. Building the helpers again makes macOS ask for their permissions again. To uninstall, run `./uninstall.sh` in the folder, then delete the folder. Your data is in it.
+setup.sh checks your Mac, installs the packages, downloads the AI and the voice before it starts Jarvis, and builds the Mac helpers. It asks nothing: the welcome does that when he opens. Jarvis then runs from this folder, so keep it where it is. Your data is in its `data/` folder and the log is `data/vesper.log`. This copy doesn't update itself. To update, run `git pull` and `./setup.sh` again. Building the helpers again makes macOS ask for their permissions again. To uninstall, run `./uninstall.sh` in the folder, then delete the folder. Your data is in it.
 
 ## Tests
 

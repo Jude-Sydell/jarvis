@@ -2,7 +2,8 @@
 # Makes jarvis-mac-arm64.tar.gz, the ready-to-run Jarvis that install.sh downloads: the code, its packages and the built Mac helpers.
 # Works on a copy in a temp folder, so nothing is built or installed here. The same files and the same Xcode give the same archive.
 #   scripts/package.sh [output folder] [--stamp v1.0.0]
-# The output folder is dist/ unless you name one. --stamp also writes the version and the archive's sha256 into install.sh.
+# The output folder is dist/ unless you name one. --stamp also writes the version into package.json, and the version and the archive's sha256 into install.sh.
+# Jarvis reads his version from package.json and compares it with install.sh on GitHub to update himself, so publish the archive before you push install.sh.
 set -euo pipefail
 export LC_ALL=C TZ=UTC COPYFILE_DISABLE=1
 REPO="$(cd "$(dirname "$0")/.." && pwd)"; NAME=jarvis-mac-arm64.tar.gz; OUT=""; VERSION=""
@@ -18,6 +19,9 @@ OUT="${OUT:-$REPO/dist}"
 for c in git npm swiftc codesign vtool; do command -v $c >/dev/null || stop "$c is needed to make the archive."; done
 if [ -n "$VERSION" ]; then for k in VERSION JARVIS_SHA; do [ "$(grep -c "^$k=" "$REPO/install.sh" 2>/dev/null)" = 1 ] || stop "install.sh needs exactly one line that starts with $k=."; done; fi
 
+if [ -n "$VERSION" ]; then # before the copy, so the archive knows its own version
+  for f in package.json package-lock.json; do sed -E "1,/\"version\"/s/\"version\": \"[^\"]*\"/\"version\": \"${VERSION#v}\"/" "$REPO/$f" > "${TMPDIR:-/tmp}/jarvis-stamp.$$" && cat "${TMPDIR:-/tmp}/jarvis-stamp.$$" > "$REPO/$f"; rm -f "${TMPDIR:-/tmp}/jarvis-stamp.$$"; done
+fi
 say "1/5  Copying the code"
 DIRTY="$(git -C "$REPO" status --porcelain --untracked-files=all -- .)"
 [ -z "$DIRTY" ] || printf 'Heads up: these changes are not committed, and they go into the archive:\n%s\n' "$DIRTY"
