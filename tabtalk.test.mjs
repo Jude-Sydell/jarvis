@@ -48,3 +48,8 @@ test('⌘⇧Return opens the tab straight into pilot mode', async () => {
   assert.equal(r.t.pilot, true); assert.match(r.said.join(' '), /Taking over, sir/);
   await r.speak('open a new tab'); assert.deepEqual(r.ran.map(x => x.q), ['open a new tab']); assert.equal(r.asked.length, 0); r.tab.emit('close'); assert.equal(r.t.pilot, false);
 });
+test('he can speak up by himself, closes again, and never talks over you', async () => {
+  const r = rig(); assert.equal(await r.t.tell('Time’s up on the pasta, sir.', { stay: 30 }), true); const n = r.sent.filter(x => x.state === 'note').at(-1); assert.match(n.text, /pasta/); assert.equal(r.said.length, 0); await tick(80); assert.equal(r.sent.at(-1).cmd, 'hide');
+  const b = rig({ busy: () => true }); assert.equal(await b.t.tell('Rain soon.'), false); assert.equal(b.sent.length, 0);
+});
+test('an alert he was asked to say is spoken, then stays on the tab to read', async () => { const r = rig(); assert.equal(await r.t.tell('Time’s up on the eggs, sir.', { aloud: true, stay: 30 }), true); await tick(20); assert.ok(r.said.some(x => /eggs/.test(x))); assert.ok(r.sent.some(x => x.state === 'note' && /eggs/.test(x.text))); });

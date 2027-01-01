@@ -6,6 +6,7 @@ import { alertsView, renew, offer, later, turnOn } from './alerts.js';
 import { phoneCard, askPassword } from './phone.js';
 import { mountLook } from './look.js';
 import { mountHelp } from './help.js';
+import { marks as watchMarks, cards, timerSub, count } from './watch.js';
 import { mountWelcome, schoolHtml, schoolCard } from './welcome.js';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -22,7 +23,7 @@ const money = (v, c = 'USD') => v.toLocaleString([], c ? { style: 'currency', cu
 const price = q => { try { return money(q.price, q.currency); } catch { return q.price.toFixed(2); } };
 const pct = v => `${v >= 0 ? '▲' : '▼'} ${Math.abs(v).toFixed(2)}%`;
 
-let safe = 0, items = [], sources = {}, settings = { watchlist: [] }, quotes = [], quoteTime = '', away = false, lostAt = 0, open = null, marks = [];
+let timers = [], prices = [], rain = null, safe = 0, items = [], sources = {}, settings = { watchlist: [] }, quotes = [], quoteTime = '', away = false, lostAt = 0, open = null, marks = [];
 const root = $('#root'), card = $('#card'), list = $('#labels'), labels = new Map();
 const globe = new Globe(root, { onMove: move, onSwing: swing, onDrag: () => { tip.hidden = true; try { localStorage.setItem('vesper-hint', 1); } catch {} } }), tip = $('#tip'); try { tip.hidden = !!localStorage.getItem('vesper-hint'); } catch { tip.hidden = false; }
 let toastTimer; function toast(msg, undo, label = 'Undo', stay = 7000) { const t = $('#toast'); t.textContent = msg; if (undo) { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { t.classList.remove('show'); undo(); }; t.append(b); } t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), undo ? stay : 4000); }
@@ -43,8 +44,9 @@ function gather() {
   if (rest.length) leftSide.splice(-1, 0, { id: 'more', title: `${rest.length} more`, sub: 'Further out', view: () => moreView(rest) });
   right.push({ id: 'sources', title: lostAt ? 'Your Mac is out of reach' : bad ? 'A source needs a fix' : off ? 'Connect sources' : 'Sources', sub: lostAt ? `From ${dayGap(lostAt) ? dayName(lostAt) + ', ' : ''}${time(lostAt)}` : bad ? 'Open to see which' : off ? offNames(S) : 'All connected', hot: bad || !!lostAt, view: sourcesView });
   right.push({ id: 'alerts', title: 'Notifications', sub: 'What to tell you, and when', view: () => alertsView({ fill, card, toast, away: () => away, isOpen: () => open === 'alerts' }) });
+  leftSide.unshift(...watchMarks({ timers, prices, rain }, watching));
   // Pressing things first, then the rest with the four kinds mixed, so every side of the globe has some of each.
-  const all2 = [...leftSide, ...right], tools = ['add', 'grades', 'stocks', 'alerts', 'sources', 'more'], hot = all2.filter(m => m.main || m.hot).sort((a, b) => !!b.main - !!a.main), rest2 = all2.filter(m => !hot.includes(m)), items2 = rest2.filter(m => !tools.includes(m.id)), tail = tools.map(t => rest2.find(m => m.id === t)).filter(Boolean), out = [...hot];
+  const all2 = [...leftSide, ...right], tools = ['add', 'grades', 'stocks', 'alerts', 'sources', 'more'], ticking = m => m.id.startsWith('timer-'), hot = all2.filter(m => m.main || m.hot).sort((a, b) => ticking(b) - ticking(a) || !!b.main - !!a.main), rest2 = all2.filter(m => !hot.includes(m)), items2 = rest2.filter(m => !tools.includes(m.id)), tail = tools.map(t => rest2.find(m => m.id === t)).filter(Boolean), out = [...hot];
   while (items2.length || tail.length) { out.push(...items2.splice(0, 2)); if (tail.length) out.push(tail.shift()); } return out;
 }
 /* The one thing that matters most right now, shown in the middle of the globe. */
@@ -56,9 +58,11 @@ function weight(i) {
   return i.kind === 'mail' ? (i.unread ? 62 : 25) + i.score : 5;
 }
 let top1 = null;
+/* Under the clock: the timer that ends first while one runs (and for a minute after), otherwise the most pressing update. A countdown isn't read out every second. */
+function middle() { const t = timers.filter(t => !t.rung || Date.now() - t.at < 6e4).sort((a, b) => a.at - b.at)[0], el = $('#main'), put = (q, v) => { if ($(q, el).textContent !== v) $(q, el).textContent = v; }; el.setAttribute('aria-live', t && !t.rung ? 'off' : 'polite'); put('b', t ? t.label || 'Timer' : top1 ? top1.title : 'All clear'); put('span', t ? timerSub(t) : top1 ? sub(top1) : 'Nothing needs you right now'); }
 function main() {
   const all = upcoming(); top1 = [...all].sort((a, b) => weight(b) - weight(a))[0] || null;
-  const el = $('#main'), put = (q, t) => { if ($(q, el).textContent !== t) $(q, el).textContent = t; }; put('b', top1 ? top1.title : 'All clear'); put('span', top1 ? sub(top1) : 'Nothing needs you right now');
+  middle();
 }
 function render() {
   main();
@@ -177,8 +181,13 @@ function sourcesView(expand, then) { // then: where to go once the school addres
 
 /* He was updated while this page was open, so it loads again to match, without the opening and without a word. A chat or card you are in is left until you close it. */
 const reborn = v => { if (open || globe.chat || globe.mood || panels.look?.shown || panels.help?.shown || panels.welcome?.shown) return false; try { sessionStorage.setItem('jarvis-updated', v); } catch {} location.reload(); return true; };
-const keep = () => { if (away) saved.write({ items, sources, settings, portal, campus, quotes, quoteTime }); };
-let version = ''; const apply = s => { if (s.version) { if (version && s.version !== version) { if (reborn(s.version)) return; } else version = s.version; } const list = settings.watchlist.join(); ({ items, sources, settings } = s); if ('away' in s) away = s.away; lostAt = 0; const was = portal, was2 = campus; portal = s.portal; campus = s.campus || {}; keep(); render(); portalMoved(was); campusMoved(was2); if (list && list !== settings.watchlist.join()) quietly(pullQuotes)(); };
+const keep = () => { if (away) saved.write({ items, sources, settings, portal, campus, quotes, quoteTime, timers, prices, rain }); };
+let version = ''; const apply = s => { if (s.version) { if (version && s.version !== version) { if (reborn(s.version)) return; } else version = s.version; } const list = settings.watchlist.join(); ({ items, sources, settings } = s); const skew = s.now ? Date.now() - s.now : 0; timers = (s.timers || []).map(t => ({ ...t, at: t.at + skew })); prices = s.prices || []; rain = s.rain || null; globe.timers = timers; if ('away' in s) away = s.away; lostAt = 0; const was = portal, was2 = campus; portal = s.portal; campus = s.campus || {}; keep(); render(); portalMoved(was); campusMoved(was2); if (list && list !== settings.watchlist.join()) quietly(pullQuotes)(); };
+const watching = cards({ fill, card, hide, call, toast, apply: s => apply(s), state: () => ({ timers, prices, rain }) });
+/* Once a second the countdowns move on, without touching anything else. */
+const countdown = () => { if (timers.length) middle(); for (const t of timers) { const e = $('small', labels.get(t.id)?.li), s = timerSub(t); if (e && e.textContent !== s) e.textContent = s; if (open === t.id) { const c = $('.count', card), v = t.rung ? 'Done' : count(t.at - Date.now()); if (c && c.textContent !== v) c.textContent = v; } } };
+/* Something he brought up himself. The Mac says it out loud or on the tab; the page shows it too. */
+const told = m => { if (m.told === 'timer') { globe.pulse(); if (open === m.id) hide(); } toast(m.told === 'timer' ? m.title : `${m.title}. ${m.body}`, () => jump(m.id), 'Show', 12000); quietly(pull)(); };
 /* What you did while apart goes first, then the Mac's list comes back as the one truth. */
 const pull = async () => {
   try { await flush(); apply(await call('/api/state', null, 12000)); }
@@ -192,7 +201,7 @@ let greeted = false; const greet = () => { if (!away || greeted || lostAt) retur
 const jump = id => { if (!id || root.classList.contains('locked')) return; const go = () => (marks.some(m => m.id === id) ? show(id) : showLoose(id)); items.some(i => i.id === id) ? go() : pull().then(go).catch(() => {}); };
 const tapped = () => { const id = new URLSearchParams(location.hash.slice(1)).get('open'); if (id) { history.replaceState(null, '', '/'); jump(id); } };
 navigator.serviceWorker?.addEventListener('message', e => jump(e.data?.open)); addEventListener('hashchange', tapped);
-let streaming = false; const stream = () => { if (!streaming) { streaming = true; follow(e => (e?.data === 'wake' ? dispatchEvent(new Event('jarvis-wake')) : e?.data === 'look' ? dispatchEvent(new Event('jarvis-look-changed')) : e?.data === 'stop' ? dispatchEvent(new Event('jarvis-stop')) : quietly(pull)())); } };
+let streaming = false; const stream = () => { if (!streaming) { streaming = true; follow(e => (e?.data === 'wake' ? dispatchEvent(new Event('jarvis-wake')) : e?.data === 'look' ? dispatchEvent(new Event('jarvis-look-changed')) : e?.data === 'stop' ? dispatchEvent(new Event('jarvis-stop')) : e?.data?.[0] === '{' ? told(JSON.parse(e.data)) : quietly(pull)())); } };
 async function pullQuotes() { if (root.classList.contains('locked')) return; const r = await call('/api/quotes', null, 12000); quotes = r.quotes; const st = quotes.filter(q => !/-USD$/.test(q.symbol)), last = Math.max(0, ...(st.length ? st : quotes).map(q => q.time)); quoteTime = !quotes.length ? 'No prices right now.' : `${!st.length ? 'Prices' : st.some(q => q.open) ? 'Market open, prices' : 'Market closed, prices'} as of ${dayGap(last) ? dayName(last) + ' ' : ''}${time(last)}`; if (!lostAt) keep(); render(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); else if (!open && !globe.chat && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); globe.turn(e.key === 'ArrowLeft' ? -.63 : .63); } });
 document.addEventListener('pointerdown', e => { if (open && !e.target.closest('#card,#labels,#main,#toast')) hide(); });
@@ -210,7 +219,7 @@ root.addEventListener('photo', e => {
   put(); addEventListener('keydown', key, true); root.append(v); v.focus({ preventScroll: true });
 });
 root.addEventListener('gone', e => { for (const b of $$('[data-photo]')) if (e.detail.includes(b.dataset.photo)) b.remove(); });
-const tick = () => { const t = new Date().toLocaleTimeString('en-GB'), c = $('#clock'), show = globe.look.clock === 'short' ? t.slice(0, 5) : t; if (c.textContent !== show) c.textContent = show; if (c.dateTime !== t) c.dateTime = t; if (globe.clock.text !== t) { globe.clock.text = t; globe.wake(); } }; tick();
+const tick = () => { const t = new Date().toLocaleTimeString('en-GB'), c = $('#clock'), show = globe.look.clock === 'short' ? t.slice(0, 5) : t; if (c.textContent !== show) c.textContent = show; if (c.dateTime !== t) c.dateTime = t; if (globe.clock.text !== t) { globe.clock.text = t; globe.wake(); } countdown(); }; tick();
 /* Safari can say a font is ready before it has heard of it, so ask until it is really there. Offline without it, the plain one is used. */
 const dress = () => { globe.clock.sample(); globe.under.later(); root.classList.toggle('dotted', !!globe.gl); place(); };
 (async () => { for (let i = 0; i < 60; i++) { const f = await document.fonts.load('40px Michroma', '0').catch(() => []); if (f.length) return dress(); if (i === 12) dress(); await new Promise(r => setTimeout(r, 250)); } })(); setInterval(tick, 250);

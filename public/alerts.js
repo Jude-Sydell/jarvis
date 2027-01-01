@@ -1,6 +1,6 @@
 /* Notifications: the switches, and asking this phone for permission. */
 import { call } from './sync.js';
-const un = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)), KINDS = { school: ['School', 'The evening before something is due or a test, and 3 hours before if it is not turned in'], event: ['Events and reminders', '30 minutes before'], mail: ['Important email', 'When it arrives, from 7 AM to 10 PM'] };
+const un = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)), KINDS = { school: ['School', 'The evening before something is due or a test, and 3 hours before if it is not turned in'], event: ['Events and reminders', '30 minutes before'], mail: ['Important email', 'When it arrives, from 7 AM to 10 PM'], timer: ['Timers', 'The moment one is done'], rain: ['Rain', 'Before it starts, if you asked him to warn you'], price: ['Prices', 'When one you are waiting for gets there'] };
 const apple = /iPhone|iPad/.test(navigator.userAgent), added = () => navigator.standalone || matchMedia('(display-mode:standalone)').matches;
 export const can = () => 'PushManager' in window && 'Notification' in window && 'serviceWorker' in navigator;
 const same = (a, b) => a && a.byteLength === b.length && new Uint8Array(a).every((v, i) => v === b[i]);

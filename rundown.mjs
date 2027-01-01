@@ -20,7 +20,8 @@ const titles = l => { const t = tell(l), i = t.indexOf(null), say = ([k, v]) => 
 const people = l => { const by = new Map(); for (const i of l) { const k = name(i.title); by.set(k, [...new Set([...(by.get(k) || []), i.from || 'someone'])]); } const all = [...by]; const l2 = [...all.slice(0, 4).map(([t, who]) => (/^security alert/i.test(t) ? `a security alert from ${join(who)}` : `${join(who)} about ${t}`)), ...(all.length > 4 ? [`${num(all.length - 4)} more`] : [])]; return l2.length > 1 && l2.some(x => / and /.test(x)) ? `${l2.slice(0, -1).join(', ')}, and ${l2.at(-1)}` : join(l2); };
 const plan = (l, now) => join(l.slice(0, 6).map(i => (i.allDay ? `${name(i.title)}, all day` : i.at <= now ? `${name(i.title)}, which is on right now` : `${name(i.title)} at ${time(i.at)}`)));
 
-export function rundown({ items, quotes = [], sees = {}, down = [], now = Date.now(), since = 0, grades = null }) {
+export function rundown({ items, quotes = [], sees = {}, down = [], now = Date.now(), since = 0, grades = null, rain = null, hits = [] }) {
+  const sky = rain && !rain.now && rain.at > now - 6e5 ? `${cap(rain.what)}${/s$/.test(rain.what) ? ' are' : ' is'} likely from around ${time(rain.at)}${rain.end ? ` to ${time(rain.end)}` : ''}.` : '', deals = hits.map(w => `The price you wanted is here: ${name(w.name)} is ${w.price.toLocaleString('en-US', { style: 'currency', currency: w.currency || 'USD', minimumFractionDigits: w.price % 1 ? 2 : 0 })}${w.store ? ` at ${w.store.replace(/\.(com|org|net)$/, '')}` : ''}.`);
   const real = items.filter(i => i.title).sort((a, b) => (a.at || 0) - (b.at || 0)), hour = new Date(now).getHours(), full = !since, out = [], on = n => i => i.at && gap(i.at, now) === n;
   const events = real.filter(i => i.kind === 'event' && (i.allDay ? gap(i.at, now) >= 0 || (i.end || 0) > now : (i.end || i.at + H) > now)), school = real.filter(i => i.kind === 'school' && i.at), mail = real.filter(i => i.kind === 'mail' && i.unread && now - i.at < 4 * DAY).sort((a, b) => b.at - a.at), notes = real.filter(i => i.kind === 'note' && i.at);
   const today = i => gap(i.at, now) <= 0;
@@ -30,9 +31,10 @@ export function rundown({ items, quotes = [], sees = {}, down = [], now = Date.n
     if (soon.length) out.push(`${name(soon[0].title)} is in ${within(soon[0].at - now)}.`);
     if (due.length) out.push(`Still due in ${within(due[0].at - now)}: ${titles(due)}.`);
     if (fresh.length) out.push(`${cap(many(fresh.length, 'new email'))}: ${people(fresh)}.`);
-    out.push(...brief(grades, now, since)); return out;
+    if (sky && rain.at - now < 3 * H) out.push(sky); out.push(...deals, ...brief(grades, now, since)); return out;
   }
   const d = new Date(now); out.push(`Good ${hour < 4 || hour >= 18 ? 'evening' : hour < 12 ? 'morning' : 'afternoon'}, sir.`, `It’s ${time(now)} on ${d.toLocaleDateString('en-US', { weekday: 'long', month: 'long' }).replace(/(\w+) (\w+)/, (_, a, b) => ([a, b].sort((x, y) => /day$/.test(y) - /day$/.test(x)).join(', ')))} ${st(d.getDate())}.`);
+  if (sky) out.push(sky); out.push(...deals);
   if (sees.event) {
     const t = events.filter(today), next = events.filter(on(1));
     if (t.length) out.push(`On your calendar ${hour >= 17 ? 'tonight' : 'today'}, you’ve got ${plan(t, now)}.`); else out.push(hour >= 17 ? 'Nothing else on your calendar tonight.' : 'Your calendar’s clear today.');

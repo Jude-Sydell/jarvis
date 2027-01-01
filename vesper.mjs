@@ -1,5 +1,7 @@
 /* Jarvis: works out what was asked with the Mac's own language model, then does it here in plain code.
    The model only picks an action and an item. It never touches anything itself, and what it did is always worded by this file. */
+import { hear, timerDo, rainAsk, remindAsk, priceAsk, priceDo } from './lookout.mjs';
+import { town } from './claude.mjs';
 import { BACK, keys } from './past.mjs';
 import { wants as wantsGrades } from './grades.mjs';
 import { wants as wantsPhotos, changes, act as photoAct, choose, pointing, vague, bare, tidying, read as readLook } from './photos.mjs';
@@ -106,6 +108,7 @@ export class Jarvis {
       }
       if (/^(no|nope|nah|cancel|stop|never ?mind|(keep|leave) (it|them|all|these|those|everything)|don.t)\b/i.test(text)) return this.note({ say: any('No problem, sir. Left it alone.', 'Okay, forget I asked.', 'Got it, sir. Not touching it.') });
     }
+    { const r = await this.lookout(text); if (r) { this.talk.push({ who: 'User', text }); return this.note(r); } }
     if (this.want && !this.app.claude?.ready()) { const r = await this.wanted(text); if (r) return this.note(r); }
     if (/^(ok(ay)? |oh )?(never ?mind|forget it|nothing|nvm)( sir| jarvis| then)?[.!]*$/i.test(text)) return this.note({ say: any('No problem, sir.', 'All good, sir.') });
     // Greetings and the time need no thinking.
@@ -150,6 +153,24 @@ export class Jarvis {
     let r; try { r = await think(); } catch (e) { if (!/deserialize|context|guardrail|unsafe|generat/i.test(e.message)) throw e; this.talk.push({ who: 'User', text }); return this.note(LOOK.test(text) && !DOING.test(text) ? await this.list(text) : { say: any('That one tangled me up, sir. Mind saying it another way?', 'Lost me there, sir. Try me again, a bit shorter?') }); }
     this.talk.push({ who: 'User', text });
     return this.note(await this.pick(r, text, items));
+  }
+
+  /* Timers, and being warned before rain: settled at once, without the AI. */
+  async lookout(text) {
+    const { timers, rain } = this.app;
+    if (timers) { const t = hear(text, timers.list); if (t) try { return await timerDo(this, t); } catch (e) { return { say: e.message }; } }
+    if (this.app.prices) { const p = priceAsk(text, this.app.prices); if (p) return priceDo(this, p); }
+    { const m = remindAsk(text); if (m) { const at = Date.now() + m.ms, own = await this.app.capture({ title: m.title, at, allDay: false, kind: 'note' }); this.last = own.id; return this.undo(`Got it, sir. I’ll remind you ${new Date(at).getDate() === new Date().getDate() ? '' : `${when({ at, kind: 'note' }).replace(/ at .*/, '')} `}at ${time(at)}: “${m.title}”.`, () => this.app.forget(own.id)); } }
+    if (!rain) return null; const r = rainAsk(text), asked = this.whichTown > Date.now() - 2 * 6e4; this.whichTown = 0;
+    if (r) { const l = (this.app.facts?.() || []).map(f => f.text), p = r.on ? town(text, l) : ''; return this.rainDo(r.on, /\b(rain|snow|storms?|it|me)\b/i.test(p) ? town('', l) : p); }
+    if (asked && /^[\p{L}.,'’ -]{2,60}$/u.test(text) && text.split(' ').length < 7 && !/^(no|nope|never ?mind|cancel|what|why|how|who|when|is|can|forget)\b/i.test(text)) return this.rainDo(true, text.replace(/^(?:(?:i live |i['’]?m |it['’]?s )?in |it['’]?s )/i, '').replace(/[.\s]+$/, ''));
+    return null;
+  }
+  async rainDo(on, place) {
+    if (!on) { const was = this.app.rain.get(); if (!was?.on) return { say: 'I’m not watching for rain right now, sir.' }; await this.app.rain.off(); return this.undo('Okay, no more rain warnings.', () => this.app.rain.on()); }
+    if (!place && !this.app.rain.get()?.place) { this.whichTown = Date.now(); return { say: 'Sure. Which town should I watch, sir?' }; }
+    try { const p = await this.app.rain.on(place); return this.undo(`You got it, sir. I’ll give you a heads-up before it rains in ${p.name}.`, () => this.app.rain.off()); }
+    catch (e) { if (e.code !== 'not-found') return { say: 'The forecast isn’t answering right now, sir. Try me again in a bit.' }; this.whichTown = Date.now(); return { say: 'I couldn’t find that town, sir. Which one is it?' }; }
   }
 
   /* Loose requests settled here, without the model. Returns nothing when it is not clear enough to act on. */

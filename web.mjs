@@ -122,10 +122,18 @@ export function gist(text, want, room = 700) {
 /* The forecast, from Open-Meteo (free, no account). Only the name of the town is sent. */
 const SKY = c => (c === 0 ? 'clear' : c < 3 ? 'partly cloudy' : c === 3 ? 'cloudy' : c < 50 ? 'foggy' : c < 58 ? 'drizzle' : c < 68 ? 'rain' : c < 78 ? 'snow' : c < 83 ? 'showers' : c < 87 ? 'snow showers' : 'thunderstorms');
 const wet = (c, p) => (c >= 50 && p != null && p < 50 ? `maybe ${SKY(c)}, but probably not` : SKY(c)); // the forecast can say "rain" at a 33% chance
-export async function weather(place, o = {}) {
+export async function findTown(place, o = {}) {
   const [town, ...rest] = String(place).split(',').map(s => s.trim()).filter(Boolean); if (!town) throw fail('not-found');
   const found = JSON.parse((await load(`https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&name=${encodeURIComponent(town.slice(0, 60))}`, o)).body).results || [], part = x => flat(STATES[x.toUpperCase()] || x).replace(/^(?:uk|england|great britain)$/, 'united kingdom').replace(/^(?:usa|u\.s\.a?\.?|us|america)$/, 'united states');
-  const at = found.find(f => rest.every(x => [f.admin1, f.country, f.country_code].some(v => v && flat(v) === part(x)))); if (!at) throw fail('not-found');
+  const at = found.find(f => rest.every(x => [f.admin1, f.country, f.country_code].some(v => v && flat(v) === part(x)))); if (!at) throw fail('not-found'); return at;
+}
+/* The next hours, for the heads-up before rain: { wet, hours: [{ at, chance, mm, code }] }. Each hour is named by the moment it ends. */
+export async function rainAhead({ lat, lon }, o = {}) {
+  const d = JSON.parse((await load(`https://api.open-meteo.com/v1/forecast?latitude=${+lat}&longitude=${+lon}&current=precipitation,weather_code&hourly=precipitation_probability,precipitation,weather_code&forecast_hours=18&timeformat=unixtime&timezone=auto`, o)).body), h = d.hourly;
+  return { wet: d.current.precipitation > 0 || d.current.weather_code >= 51, hours: h.time.map((t, i) => ({ at: t * 1000, chance: h.precipitation_probability[i] ?? 0, mm: h.precipitation[i] ?? 0, code: h.weather_code[i] ?? 0 })) };
+}
+export async function weather(place, o = {}) {
+  const at = await findTown(place, o);
   const us = at.country_code === 'US', d = JSON.parse((await load(`https://api.open-meteo.com/v1/forecast?latitude=${at.latitude}&longitude=${at.longitude}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto${us ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`, o)).body), r = Math.round, u = us ? '°F' : '°C';
   return [`${at.name}, ${at.admin1 || at.country}. Now: ${r(d.current.temperature_2m)}${u}, feels like ${r(d.current.apparent_temperature)}, ${SKY(d.current.weather_code)}, wind ${r(d.current.wind_speed_10m)} ${us ? 'mph' : 'km/h'}.`,
     ...d.daily.time.map((t, i) => `${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date(`${t}T12:00`).toLocaleDateString('en-US', { weekday: 'long' })}: ${wet(d.daily.weather_code[i], d.daily.precipitation_probability_max[i])}, high ${r(d.daily.temperature_2m_max[i])}, low ${r(d.daily.temperature_2m_min[i])}${d.daily.precipitation_probability_max[i] == null ? '' : `, ${d.daily.precipitation_probability_max[i]}% chance of rain or snow`}`)].join('\n');
@@ -156,7 +164,19 @@ export function sameProduct(p, title, own = '') { // own: the name of one option
   return words.length > 0 && words.filter(w => tight.includes(w)).length >= Math.ceil(words.length * 0.6);
 }
 
-const NOT_STORE = /(^|\.)(reddit|youtube|wikipedia|rtings|cnet|techradar|theverge|nytimes|quora|facebook|pinterest|instagram|tiktok|camelcamelcamel|pcmag|tomsguide|wired|forbes|soundguys)\.(com|org)$/;
+const NOT_STORE = /(^|\.)(reddit|youtube|wikipedia|rtings|cnet|techradar|theverge|nytimes|quora|facebook|pinterest|instagram|tiktok|camelcamelcamel|whichscope|shopsavvy|pricespy|slickdeals|dealnews|bizrate|shopzilla|idealo|pcmag|tomsguide|wired|forbes|soundguys)\.(com|org)$/;
+/* Some stores' data says "in stock" while the page says "Back Ordered". The page is what a shopper gets, unless it also carries an in-stock label (themes keep both and hide one). */
+export const backOrdered = text => { const l = text.split('\n').map(x => x.trim()).filter(x => x.length < 45); return l.some(x => /^(?:availability|status)?:? ?(?:on )?back[- ]?order(?:ed)?\b(?! (?:policy|info|faq))/i.test(x)) && !l.some(x => /^(?:availability|status)?:? ?(?:\d+\+? )?in stock\b/i.test(x)); };
+
+const SECOND = /\b(?:used|refurbished|refurb|restored|renewed|open box|pre ?owned)\b/i, WORN = /^(?:hero image \d+ of )?(?:restored|renewed|refurbished|pre-?owned|used|open[- ]box)\b.{12,}/im; // a second-hand listing is only an answer when that is what was asked for
+/* The price one page states for this product, or null. Used when looking for prices, and when watching one. */
+async function priceOn(p, url, query, o) {
+  const page = await readPage(url, { ms: 8000, ...o }), worn = !SECOND.test(query) && SECOND.test(`${page.title} ${decodeURIComponent(new URL(page.url).pathname).replace(/[-_\/]/g, ' ')}${page.offers.length ? '' : page.text.split('\n').filter(l => WORN.test(l) && sameProduct(p, l.replace(/^.*?\b(?:restored|renewed|refurbished|pre-?owned|used|open[- ]box)\b/i, ''))).slice(0, 1).map(l => ` ${l}`)}`), good = (page.offers.length ? page.offers : textPrice(page.text)).filter(x => !worn && sameProduct(p, `${x.name} ${page.title}`, x.name) && !x.used && x.currency === 'USD').sort((a, b) => b.inStock - a.inStock || a.price - b.price);
+  if (!good.length) return null; const b = good[0]; if (backOrdered(page.text)) b.inStock = false;
+  return { url: page.url, title: page.title || b.name, price: b.price, currency: b.currency, ...(b.shipping != null ? { shipping: b.shipping } : {}), inStock: b.inStock, ...(b.loose ? { loose: true } : {}), from: b.from || good.some(x => x.price !== b.price) };
+}
+export const priceAt = (product, url, o = {}) => priceOn(typeof product === 'string' ? { name: product } : product, url, String(product?.name || product), o);
+
 /* { query, offers: [{ store, url, title, price, currency, shipping?, inStock, from, loose? }], unverified: [{ store, url, why }] }.
    Only prices the store's own page states, for what looks like the same product, count as offers.
    from: the page lists several options at different prices. loose: read from the page's wording, not its product data. */
@@ -170,8 +190,7 @@ export async function findPrices(product, o = {}) {
     await Promise.race([slow, (async () => {
     let why = 'no price on the page', url = rs[0].url;
     for (const r of rs) try {
-      const page = await readPage(r.url, { ms: 8000, ...o }), good = (page.offers.length ? page.offers : textPrice(page.text)).filter(x => sameProduct(p, `${x.name} ${page.title}`, x.name) && !x.used && x.currency === 'USD').sort((a, b) => b.inStock - a.inStock || a.price - b.price);
-      if (late) return; if (good.length) { const b = good[0]; return found.push({ store, url: page.url, title: page.title || b.name, price: b.price, currency: b.currency, ...(b.shipping != null ? { shipping: b.shipping } : {}), inStock: b.inStock, ...(b.loose ? { loose: true } : {}), from: b.from || good.some(x => x.price !== b.price) }); }
+      const got = await priceOn(p, r.url, query, o); if (late) return; if (got) return found.push({ store, ...got });
     } catch (e) { if (o.signal?.aborted) throw e; why = /captcha|refused/.test(e.code) ? 'the store blocks automatic checks' : 'the page did not load'; url = r.url; if (e.code !== 'not-found') break; }
     if (!late) unverified.push({ store, url, why });
     })()]).finally(() => clearTimeout(t));

@@ -13,6 +13,9 @@ Everything runs on your own Mac: the AI, the voice and your data. No account, no
 - **Knows your voice.** Teach him your voice once and "Hey Jarvis" only wakes him for you, not the TV.
 - **Drafts email replies.** Important email that clearly needs an answer gets a draft in your Gmail Drafts. He never sends.
 - **Remembers.** "Remember Maya's birthday is March 3."
+- **Timers.** "Ten minutes for the pasta." A ring around the globe runs down with it, and he says when it's done. Ask how long is left, add time, or run several at once.
+- **Warns you before it rains.** Say "warn me before it rains" once, and he gives you up to an hour and a half's notice.
+- **Waits for a price.** "Tell me when the Sony WH-1000XM5 drops below $200." He checks the stores that let him read their prices four times a day, and works for stocks too. He never buys anything.
 - **Photos.** Find, save and tidy up duplicates and old screenshots, always asking before deleting.
 - **On your phone.** A private, password-protected link with a home-screen app and notifications (optional, through Tailscale).
 - **Yours to style.** 12 palettes or your own colors, 7 globes, openings, clocks, lettering, an evening palette, saved looks, what he calls you, how fast he talks and how much he says.
@@ -167,7 +170,7 @@ Jarvis uses the free on-device AI by default. To use Anthropic's Claude instead,
 ## Privacy
 
 - Your data stays in the data folder on your Mac, `~/Library/Application Support/Jarvis/data`: settings, chats, memory, sign-ins and the voice files. Only your Mac account can open it. It is never part of this repository.
-- The AI, the voice and the voice check run on your Mac. After the downloads, Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices), to see if there is a new version of him here on GitHub, and to look up things that change. The version check sends nothing about you or your Mac, and you can turn it off. For news, scores, prices and the like he sends a few search words, taken from what you asked, to DuckDuckGo and reads the pages it finds. For a forecast he sends the name of the town to Open-Meteo. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
+- The AI, the voice and the voice check run on your Mac. After the downloads, Jarvis talks to the internet only to fetch what you connected (calendar, mail, school, stock prices), to see if there is a new version of him here on GitHub, and to look up things that change. The version check sends nothing about you or your Mac, and you can turn it off. For news, scores, prices and the like he sends a few search words, taken from what you asked, to DuckDuckGo and reads the pages it finds. For a forecast he sends the name of the town to Open-Meteo. With rain warnings on, he sends that town's location there every 20 minutes. For a price you asked him to watch, he opens those store pages again four times a day. The voice model for "learn my voice" is downloaded once, from Hugging Face, the first time you use it.
 - The phone link is off until you set it up, and is protected by your password.
 
 ## Troubleshooting

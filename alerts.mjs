@@ -4,7 +4,7 @@ const M = 6e4, H = 60 * M, D = 24 * H, cut = (s, n = 90) => (s.length > n ? s.sl
 const time = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), day = t => new Date(t).setHours(0, 0, 0, 0);
 const span = ms => { const m = Math.max(1, Math.round(ms / M)); return m < 60 ? `${m} minute${m === 1 ? '' : 's'}` : `${Math.round(m / 60)} hour${Math.round(m / 60) === 1 ? '' : 's'}`; };
 const list = l => (l.length < 3 ? l.join(' and ') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
-export const KINDS = { school: true, event: true, mail: true };
+export const KINDS = { school: true, event: true, mail: true, timer: true, rain: true, price: true };
 
 /* Everything that is due to be sent at this moment. Each alert carries the keys that stop it being sent twice. */
 export function dueNow(items, now, { kinds = KINDS, sent = {}, since = 0, checked = () => false } = {}) {

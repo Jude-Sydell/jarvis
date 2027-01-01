@@ -76,6 +76,12 @@ export class TabTalk {
     try { for (let i = 0; i < parts.length; i++) { const l = await next; if (mine !== this.run) return; next = parts[i + 1] ? this.mouth.make(parts[i + 1]) : null; next?.catch(() => {}); const t0 = Date.now() + 120, beat = setInterval(() => this.tab.send('level', { level: l.env[Math.max(0, Math.floor((Date.now() - t0) * .03))] || 0 }), 50); try { const r = await this.mouth.play(l.id); if (r.muted) this.show('note', { text: `${text}\n\nYour Mac is muted, so you couldn’t hear me.` }); } finally { clearInterval(beat); } if (mine !== this.run) return; } }
     catch (e) { if (mine !== this.run) return; this.log('voice:', e.message); await this.helper.ask('speak', { text: String(text).slice(0, 900) }).catch(() => {}); await new Promise(ok => setTimeout(ok, Math.min(20000, 900 + text.length * 62))); }
   }
+  /* Something he brings up himself, like a timer that is done. Never in the middle of anything else. False if it has to wait. */
+  async tell(text, { aloud = false, links, stay = 15000 } = {}) {
+    if (this.on || this.busy()) return false; const mine = ++this.run;
+    if (aloud) await this.say(text, mine); if (mine !== this.run) return true; this.show('note', { text, ...(links ? { links } : {}) });
+    setTimeout(() => { if (mine === this.run && this.state === 'note') this.close(); }, stay).unref?.(); return true;
+  }
   /* Only a click on the button counts as yes, never something overheard. */
   confirm(question, { yes = 'Yes', no = 'No' } = {}) { this.waiting?.(false); return new Promise(ok => { let t; const done = v => { clearTimeout(t); if (this.waiting === done) this.waiting = null; ok(v); }; this.waiting = done; this.show('ask', { text: question, yes, no }); t = setTimeout(() => done(false), 120000); }); }
   /* Also started from the dashboard, which is why it can open the tab itself. */

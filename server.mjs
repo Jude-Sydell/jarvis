@@ -35,6 +35,7 @@ import { Access } from './access.mjs';
 import { spawn } from 'node:child_process';
 import { Alerts, KINDS, newKeys, checkSub } from './alerts.mjs';
 import { VoiceId, NEEDED } from './voiceid.mjs';
+import { Timers, Rain, Prices, called, upLine, headline, detail } from './lookout.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const fullName = (() => { try { return execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8' }).trim(); } catch { return ''; } })() || 'me'; // whoever is signed in to this Mac
@@ -111,6 +112,7 @@ async function state(force, now1) { // now1: whatever is known this moment, wait
   return {
     items: [...all.filter(i => !(i.kind === 'mail' && drafts.waiting(i.id))), ...drafts.items()].filter(i => !memory.done[i.id] && !(memory.snoozed[i.id] > now)),
     sources: Object.fromEntries(Object.entries(sources).map(([k, s]) => [k, { on: !!s.on(), at: s.at, error: s.on() ? s.error : '' }])), portal: portal.status(), campus: campus.status(), version: updater.version,
+    now, timers: timers.list, prices: prices.list, rain: config.rain?.on ? { town: config.rain.place.name, error: rain.error, next: rain.next && { ...rain.next, title: rain.next.now ? '' : headline(rain.next, now), detail: detail(rain.next, config.rain.place.name) } } : null,
     settings: { watchlist: config.watchlist, calendar: config.calendar.length, mac: config.mac, photos: !!config.photos, school: config.school.length, mail: config.mail?.user || '' }
   };
 }
@@ -222,7 +224,7 @@ const chat = o => new Promise((ok, no) => { const k = spawn(path.join(root, 'mac
 /* The spoken rundown. What is on hand is used if a source is slow to wake up with the Mac. */
 async function briefing(since = 0) {
   const fresh = state(true).catch(() => state(false, true)), s = await Promise.race([fresh, new Promise(r => setTimeout(r, 7000)).then(() => state(false, true))]), q = await Promise.race([api['GET /api/quotes']().then(r => r.quotes).catch(() => []), new Promise(r => setTimeout(r, 4000, []))]);
-  return rundown({ items: s.items, quotes: q, sees: brain.sees(), down: [['event', 'calendar'], ['mail', 'email']].filter(([k]) => sources[k].on() && sources[k].error).map(([, n]) => n), since, grades: campus.status() });
+  return rundown({ items: s.items, quotes: q, sees: brain.sees(), down: [['event', 'calendar'], ['mail', 'email']].filter(([k]) => sources[k].on() && sources[k].error).map(([, n]) => n), since, grades: campus.status(), rain: rain.next, hits: prices.list.filter(w => w.hit > Math.max(since, Date.now() - 864e5)) });
 }
 api['POST /api/hello'] = async (_, b, d) => {
   const now = Date.now(), last = memory.hello || {};
@@ -242,13 +244,31 @@ const brain = { facts: () => memory.facts, remember: async text => { const f = {
   restore: async i => { const { test, ...n } = i; if (!memory.notes.some(x => x.id === n.id)) memory.notes.push(n); await save('memory.json', memory); },
   refresh: () => { state(true).catch(() => {}); }, reloadCalendar: () => refresh(sources.event, true)
 };
+/* Timers, rain and prices. Each is saved as it changes, so a restart loses nothing. What is ready is told to the phones, and on the Mac by the drop-down tab. */
+const timerFile = load('timers.json', { list: [] }), priceFile = load('prices.json', { list: [] }), says = t => address(t, look().callme);
+async function announce(kind, title, body, { id = '', url = '', aloud = false, ttl = 3600, phones = true } = {}) {
+  if (phones && { ...KINDS, ...config.push?.kinds }[kind]) alerts.send({ title, body, id, ttl, keys: [`${kind}:${id}:${Date.now()}`] }).catch(e => console.error('alerts:', e.message));
+  for (const r of pages.keys()) r.write(`data: ${JSON.stringify({ told: kind, title, body, id })}\n\n`);
+  const text = aloud ? title : `${title}\n\n${body}${/^https:/.test(url) ? `\n\n[Open the store](${url.replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))})` : ''}`;
+  for (let i = 0; tab.up && i < 30; i++) { if (await tabTalk.tell(text, { aloud: aloud && !process.env.JARVIS_SILENT })) return; await new Promise(r => setTimeout(r, 4000)); } // after whatever he is in the middle of
+}
+const timers = new Timers({ list: timerFile.list, save: () => save('timers.json', timerFile), ring: t => { console.log('timer: done'); setTimeout(() => announce('timer', says(upLine(t)), `The ${called(t)} is done.`, { id: t.id, aloud: t.mac, ttl: 600 }).catch(e => console.error('timer:', e.message)), 0); } });
+const rain = new Rain({ cfg: () => config.rain, forecast: p => web.rainAhead(p), tell: (title, body) => announce('rain', title, body, { id: 'rain' }), changed }); rain.start();
+const prices = new Prices({ web, quote: s => cachedQuote(s, '1d'), save: () => save('prices.json', priceFile), changed, tell: (title, body, o) => announce('price', title, body, { ...o, ttl: 12 * 3600 }) }, priceFile.list); prices.start();
+Object.assign(brain, { timers, prices, rain: {
+  get: () => config.rain, off: async () => { config.rain = { ...config.rain, on: false }; rain.next = null; await save('config.json', config); },
+  on: async place => { if (place) { const t = await web.findTown(place); config.rain = { on: true, place: { name: t.name, lat: t.latitude, lon: t.longitude } }; } else config.rain = { ...config.rain, on: true }; rain.until = 0; await save('config.json', config); rain.look().catch(() => {}); return config.rain.place; }
+} });
+api['POST /api/timer'] = async (_, b) => { const id = String(b.id || ''); if (b.stop) timers.stop(id); else if (b.more > 0 && b.more <= 24 * 36e5) timers.more(id, +b.more); else throw bad('Unknown action'); await timers.saved; return state(); };
+api['POST /api/price'] = async (_, b) => { if (b.stop) await prices.stop(String(b.stop)); return state(); };
+api['POST /api/rain'] = async (_, b) => { if (b.on === false) await brain.rain.off(); else if (config.rain?.place) await brain.rain.on(); return state(); };
 /* The first run: a welcome, and his brain and voice downloading while everything else already works. Does nothing on a Mac that is already set up. */
 const setup = new FirstRun({ dir: path.join(DATA, 'voice'), config, save: () => save('config.json', config), model: () => brain.claude.local(), ollama: OLLAMA, voiced: () => speaker.landed(), landed: () => { localLanded(brain.claude.local()); brain.claude.prime(brain).catch(() => {}); },
   sites: s => { for (const k of ['schoology', 'campus', 'district']) SCHOOL[k] = s[k] || ''; aimSchoology(); aimCampus(); } });
 await setup.look(); speaker.waiting = setup.voice.state !== 'ready'; brain.missing = () => setup.line(); setup.run().catch(e => console.error('setup:', e.message));
 /* New versions, put in by himself while nobody is using him. */
 let used = Date.now(); const TOLD = new Set(['POST /api/tab/reply', 'POST /api/tab/event', 'POST /api/signin']); // these come from his own helpers
-const updater = new Updater({ root, dir: DATA, config, save: () => save('config.json', config), idle: () => Date.now() - used > QUIET && !hearing && !tabTalk.on && !mouth.now && !voiceId.learning && !portal.signing && !portal.busy && !campus.signing && ![setup.brain, setup.voice].some(p => p.state === 'downloading') });
+const updater = new Updater({ root, dir: DATA, config, save: () => save('config.json', config), idle: () => Date.now() - used > QUIET && !timers.running.length && !hearing && !tabTalk.on && !mouth.now && !voiceId.learning && !portal.signing && !portal.busy && !campus.signing && ![setup.brain, setup.voice].some(p => p.state === 'downloading') });
 api['GET /api/update'] = () => updater.status(); api['POST /api/update'] = async (_, b) => { if (typeof b.auto === 'boolean') await updater.set({ auto: b.auto }); if (b.check) await updater.check(); if (b.now) await updater.start(); return updater.status(); };
 updater.run();
 api['GET /api/setup'] = () => setup.status(); api['POST /api/setup'] = (_, b) => setup.answer(b); api['POST /api/setup/retry'] = () => setup.retry();
